@@ -142,7 +142,7 @@
     },
     "publish": {
       "provider": "github",
-      "owner": "ganasu",
+      "owner": "amedio77",
       "repo": "ganasu-studio-desktop"
     }
   },
