@@ -1,0 +1,54 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-electron/
+release/
+out/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+nul
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Electron
+*.asar
+
+# Test
+coverage/
+
+# Temp
+*.tmp
+temp/
+
+# Claude Code local settings
+.claude/
+
+# Playwright MCP cache
+.playwright-mcp/
+
+# Development docs (internal)
+md/
+
+# Large binary files
+*.exe
+*.dmg
+*.AppImage
+*.deb
+*.rpm

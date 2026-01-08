@@ -1,0 +1,361 @@
+/**
+ * Electron Preload Script
+ *
+ * Context Bridge를 통해 Renderer Process에 안전하게 API 노출
+ */
+
+import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
+
+// ==================== 타입 정의 ====================
+
+export type ScriptMode = 'preserve' | 'regenerate';
+
+export interface ScriptAnalysisOptions {
+  targetSceneCount?: number;  // 목표 씬 개수 (0이면 자동)
+  targetDuration?: number;    // 목표 영상 길이 (분, 0이면 자동)
+  subtitlesPerScene?: string; // 씬당 자막 개수 범위 (예: "3-20")
+  scriptMode?: ScriptMode;    // 원문 보존 또는 재생성
+  stylePrompt?: string;       // 스타일 프롬프트
+}
+
+export interface ScriptAnalysisResult {
+  success: boolean;
+  scenes?: Array<{
+    texts: string[];
+    visualPrompt: string;
+    motionType: string;
+    transitionType: string;
+  }>;
+  globalContext?: string;      // 전체 스토리 요약 (이미지 프롬프트에 활용)
+  mainCharacters?: string[];   // 주요 캐릭터 목록
+  totalTextLength?: number;    // 출력된 총 텍스트 길이
+  error?: string;
+}
+
+export interface ElevenLabsVoice {
+  voice_id: string;
+  name: string;
+  preview_url: string;
+}
+
+export interface ElectronAPI {
+  // App Info
+  getAppInfo: () => Promise<AppInfo>;
+
+  // Settings
+  storeGet: <T>(key: string, defaultValue?: T) => Promise<T>;
+  storeSet: (key: string, value: any) => Promise<boolean>;
+
+  // Dialogs
+  showSaveDialog: (options: SaveDialogOptions) => Promise<SaveDialogResult>;
+  showOpenDialog: (options: OpenDialogOptions) => Promise<OpenDialogResult>;
+
+  // AI API Calls
+  analyzeScript: (script: string, options?: ScriptAnalysisOptions) => Promise<ScriptAnalysisResult>;
+  generateImage: (prompt: string, options?: ImageGenOptions) => Promise<ImageGenResult>;
+  generateTTS: (text: string, voiceId: string, options?: TTSOptions) => Promise<TTSResult>;
+  getVoices: () => Promise<VoicesResult>;
+  testElevenLabs: (voiceId?: string) => Promise<{ success: boolean; message: string }>;
+  validateApiKey: (type: 'gemini' | 'elevenlabs', apiKey: string) => Promise<boolean>;
+
+  // Project Management
+  createProject: (name: string) => Promise<Project>;
+  saveProject: (project: Project) => Promise<boolean>;
+  loadProject: (projectId: string) => Promise<Project>;
+  getRecentProjects: () => Promise<ProjectSummary[]>;
+  deleteProject: (projectId: string) => Promise<boolean>;
+
+  // File Operations
+  saveImageToProject: (projectId: string, sceneId: string, imageData: string) => Promise<string>;
+  saveAudioToProject: (projectId: string, sceneId: string, subtitleId: string, audioData: ArrayBuffer) => Promise<string>;
+  getProjectPath: (projectId: string) => Promise<string>;
+
+  // Video Encoding
+  encodeVideo: (options: EncodeOptions) => Promise<string>;
+  encodeVideoDirect: (options: DirectEncodeOptions) => Promise<DirectEncodeResult>;
+  cancelEncode: () => Promise<boolean>;
+
+  // Queue Management
+  getQueueStatus: () => Promise<QueueStatus>;
+  cancelCurrentTask: () => Promise<boolean>;
+
+  // Progress Listeners
+  onProgress: (callback: (progress: ProgressInfo) => void) => () => void;
+  onQueueUpdate: (callback: (status: QueueStatus) => void) => () => void;
+  onError: (callback: (error: ErrorInfo) => void) => () => void;
+
+  // Auto Update
+  checkForUpdates: () => Promise<any>;
+  downloadUpdate: () => Promise<boolean>;
+  installUpdate: () => Promise<void>;
+  getVersion: () => Promise<string>;
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+}
+
+interface UpdateStatus {
+  status: 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
+  info?: {
+    version: string;
+    releaseNotes?: string;
+  };
+  progress?: {
+    percent: number;
+    bytesPerSecond: number;
+  };
+  error?: string;
+}
+
+// ==================== 타입 선언 ====================
+
+interface AppInfo {
+  version: string;
+  name: string;
+  userData: string;
+  temp: string;
+}
+
+interface SaveDialogOptions {
+  title?: string;
+  defaultPath?: string;
+  filters?: { name: string; extensions: string[] }[];
+}
+
+interface SaveDialogResult {
+  canceled: boolean;
+  filePath?: string;
+}
+
+interface OpenDialogOptions {
+  title?: string;
+  defaultPath?: string;
+  filters?: { name: string; extensions: string[] }[];
+  properties?: ('openFile' | 'openDirectory' | 'multiSelections')[];
+}
+
+interface OpenDialogResult {
+  canceled: boolean;
+  filePaths: string[];
+}
+
+interface ImageGenOptions {
+  style?: string;
+  characterRef?: string;
+  characterDescription?: string;
+  aspectRatio?: string;
+  maxRetries?: number;
+  referenceImages?: string[];  // 다중 참조 이미지 지원 (base64 data URLs)
+}
+
+interface ImageGenResult {
+  success: boolean;
+  imageData?: string;
+  error?: string;
+}
+
+interface TTSOptions {
+  stability?: number;
+  similarity?: number;
+  modelId?: string;
+}
+
+interface TTSResult {
+  success: boolean;
+  audioData?: ArrayBuffer;
+  duration?: number;
+  error?: string;
+}
+
+interface VoicesResult {
+  success: boolean;
+  voices?: ElevenLabsVoice[];
+  error?: string;
+}
+
+interface Project {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  settings: ProjectSettings;
+  scenes: Scene[];
+}
+
+interface ProjectSettings {
+  style: string;
+  voice: string;
+  resolution: { width: number; height: number };
+  fps: number;
+  subtitlesPerScene: string;
+}
+
+interface Scene {
+  id: string;
+  visualPrompt: string;
+  imagePath?: string;
+  subtitles: Subtitle[];
+  motionType: string;
+  transitionType: string;
+  totalDuration: number;
+  status: string;
+  selected: boolean;
+}
+
+interface Subtitle {
+  id: string;
+  text: string;
+  duration: number;
+  audioPath?: string;
+}
+
+interface ProjectSummary {
+  id: string;
+  name: string;
+  updatedAt: string;
+  sceneCount: number;
+  thumbnailPath?: string;
+}
+
+interface EncodeOptions {
+  projectId: string;
+  sceneIds: string[];
+  outputPath: string;
+  enableSubtitle: boolean;
+  resolution: { width: number; height: number };
+  fps: number;
+  bitrate: string;
+  codec: 'h264' | 'h265';
+}
+
+// Direct encoding (without project)
+interface DirectEncodeOptions {
+  scenes: DirectSceneData[];
+  outputPath: string;
+  enableSubtitle: boolean;
+  resolution: { width: number; height: number };
+  fps: number;
+  bitrate: string;
+  codec: 'h264' | 'h265';
+}
+
+interface DirectSceneData {
+  id: string;
+  imageData: string;        // base64 data URL
+  subtitles: DirectSubtitleData[];
+}
+
+interface DirectSubtitleData {
+  text: string;
+  audioData?: string;       // base64 data URL
+  duration: number;
+}
+
+interface DirectEncodeResult {
+  success: boolean;
+  outputPath?: string;
+  error?: string;
+}
+
+interface QueueStatus {
+  total: number;
+  completed: number;
+  failed: number;
+  pending: number;
+  running: number;
+  currentItem?: string;
+}
+
+interface ProgressInfo {
+  type: 'image' | 'audio' | 'encode';
+  current: number;
+  total: number;
+  percent: number;
+  stage: string;
+  fps?: number;
+}
+
+interface ErrorInfo {
+  type: string;
+  message: string;
+  details?: any;
+}
+
+// ==================== API 노출 ====================
+
+const electronAPI: ElectronAPI = {
+  // App Info
+  getAppInfo: () => ipcRenderer.invoke('get-app-info'),
+
+  // Settings
+  storeGet: (key, defaultValue) => ipcRenderer.invoke('store-get', key, defaultValue),
+  storeSet: (key, value) => ipcRenderer.invoke('store-set', key, value),
+
+  // Dialogs
+  showSaveDialog: (options) => ipcRenderer.invoke('show-save-dialog', options),
+  showOpenDialog: (options) => ipcRenderer.invoke('show-open-dialog', options),
+
+  // AI API Calls
+  analyzeScript: (script, options) => ipcRenderer.invoke('analyze-script', script, options),
+  generateImage: (prompt, options) => ipcRenderer.invoke('generate-image', prompt, options),
+  generateTTS: (text, voiceId, options) => ipcRenderer.invoke('generate-tts', text, voiceId, options),
+  getVoices: () => ipcRenderer.invoke('get-voices'),
+  testElevenLabs: (voiceId) => ipcRenderer.invoke('test-elevenlabs', voiceId),
+  validateApiKey: (type, apiKey) => ipcRenderer.invoke('validate-api-key', type, apiKey),
+
+  // Project Management
+  createProject: (name) => ipcRenderer.invoke('create-project', name),
+  saveProject: (project) => ipcRenderer.invoke('save-project', project),
+  loadProject: (projectId) => ipcRenderer.invoke('load-project', projectId),
+  getRecentProjects: () => ipcRenderer.invoke('get-recent-projects'),
+  deleteProject: (projectId) => ipcRenderer.invoke('delete-project', projectId),
+
+  // File Operations
+  saveImageToProject: (projectId, sceneId, imageData) =>
+    ipcRenderer.invoke('save-image-to-project', projectId, sceneId, imageData),
+  saveAudioToProject: (projectId, sceneId, subtitleId, audioData) =>
+    ipcRenderer.invoke('save-audio-to-project', projectId, sceneId, subtitleId, audioData),
+  getProjectPath: (projectId) => ipcRenderer.invoke('get-project-path', projectId),
+
+  // Video Encoding
+  encodeVideo: (options) => ipcRenderer.invoke('encode-video', options),
+  encodeVideoDirect: (options) => ipcRenderer.invoke('encode-video-direct', options),
+  cancelEncode: () => ipcRenderer.invoke('cancel-encode'),
+
+  // Queue Management
+  getQueueStatus: () => ipcRenderer.invoke('get-queue-status'),
+  cancelCurrentTask: () => ipcRenderer.invoke('cancel-current-task'),
+
+  // Progress Listeners
+  onProgress: (callback) => {
+    const handler = (_: IpcRendererEvent, progress: ProgressInfo) => callback(progress);
+    ipcRenderer.on('progress', handler);
+    return () => ipcRenderer.removeListener('progress', handler);
+  },
+
+  onQueueUpdate: (callback) => {
+    const handler = (_: IpcRendererEvent, status: QueueStatus) => callback(status);
+    ipcRenderer.on('queue-update', handler);
+    return () => ipcRenderer.removeListener('queue-update', handler);
+  },
+
+  onError: (callback) => {
+    const handler = (_: IpcRendererEvent, error: ErrorInfo) => callback(error);
+    ipcRenderer.on('error', handler);
+    return () => ipcRenderer.removeListener('error', handler);
+  },
+
+  // Auto Update
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  getVersion: () => ipcRenderer.invoke('update:version'),
+  onUpdateStatus: (callback) => {
+    const handler = (_: IpcRendererEvent, status: UpdateStatus) => callback(status);
+    ipcRenderer.on('update:status', handler);
+    return () => ipcRenderer.removeListener('update:status', handler);
+  }
+};
+
+// Context Bridge로 안전하게 노출
+contextBridge.exposeInMainWorld('electronAPI', electronAPI);
+
+// TypeScript 타입 선언은 src/types/index.ts에서 전역으로 선언됨

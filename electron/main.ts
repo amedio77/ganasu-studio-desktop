@@ -1,0 +1,497 @@
+/**
+ * Electron Main Process
+ *
+ * 메인 프로세스 - 앱 생명주기, 창 관리, Native API 접근
+ */
+
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu } from 'electron';
+import { join } from 'path';
+import { existsSync, mkdirSync } from 'fs';
+import Store from 'electron-store';
+import * as dotenv from 'dotenv';
+
+// .env.local 로드 (개발 모드에서 API 키 기본값 설정용)
+dotenv.config({ path: join(__dirname, '../.env.local') });
+dotenv.config({ path: join(process.cwd(), '.env.local') });
+
+// Services
+import { FFmpegService } from './services/FFmpegService';
+import { ProjectService } from './services/ProjectService';
+import { QueueService } from './services/QueueService';
+import { UpdateService } from './services/UpdateService';
+
+// IPC Handlers
+import { registerApiHandlers } from './ipc/api-handlers';
+import { registerFileHandlers } from './ipc/file-handlers';
+import { registerFFmpegHandlers } from './ipc/ffmpeg-handlers';
+
+// ==================== 전역 변수 ====================
+
+let mainWindow: BrowserWindow | null = null;
+const store = new Store();
+
+// Services
+const ffmpegService = new FFmpegService();
+const projectService = new ProjectService();
+const queueService = new QueueService();
+let updateService: UpdateService;
+
+// ==================== 개발/프로덕션 경로 ====================
+
+const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+
+// vite-plugin-electron이 설정하는 환경변수 또는 개발 서버 기본 포트
+const RENDERER_URL = process.env.VITE_DEV_SERVER_URL
+  || (isDev ? 'http://localhost:5173' : `file://${join(__dirname, '../dist/index.html')}`);
+
+// ==================== 기본 설정 초기화 ====================
+
+function initializeDefaultSettings(): void {
+  // 환경변수에서 기본 API 키 로드 (electron-store에 없을 경우만)
+  const defaults = {
+    'geminiApiKey': process.env.VITE_GEMINI_API_KEY || '',
+    'elevenLabsApiKey': process.env.VITE_ELEVENLABS_API_KEY || '',
+    'elevenLabsVoiceId': process.env.VITE_ELEVENLABS_VOICE_ID || 'uyVNoMrnUku1dZyVEXwD'
+  };
+
+  // 각 키에 대해, 저장된 값이 없으면 환경변수 값으로 설정
+  for (const [key, defaultValue] of Object.entries(defaults)) {
+    if (!store.get(key) && defaultValue) {
+      store.set(key, defaultValue);
+      console.log(`[Settings] Initialized ${key} from environment variable`);
+    }
+  }
+}
+
+// ==================== 앱 경로 설정 ====================
+
+function setupAppPaths(): void {
+  const userDataPath = app.getPath('userData');
+
+  // 필수 디렉토리 생성
+  const dirs = [
+    join(userDataPath, 'projects'),
+    join(userDataPath, 'temp'),
+    join(userDataPath, 'cache')
+  ];
+
+  dirs.forEach(dir => {
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+    }
+  });
+}
+
+// ==================== 메인 윈도우 생성 ====================
+
+function createMainWindow(): void {
+  // 이전 윈도우 상태 복원
+  const windowState = store.get('windowState', {
+    width: 1600,
+    height: 900,
+    x: undefined,
+    y: undefined
+  }) as { width: number; height: number; x?: number; y?: number };
+
+  mainWindow = new BrowserWindow({
+    width: windowState.width,
+    height: windowState.height,
+    x: windowState.x,
+    y: windowState.y,
+    minWidth: 1200,
+    minHeight: 700,
+    title: 'Ganasu Studio',
+    icon: join(__dirname, '../resources/icon.png'),
+    webPreferences: {
+      preload: join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false // FFmpeg 접근을 위해 필요
+    },
+    show: false, // ready-to-show 이벤트에서 표시
+    backgroundColor: '#020617' // slate-950
+  });
+
+  // 윈도우 준비되면 표시
+  mainWindow.once('ready-to-show', () => {
+    console.log('[Main] Window ready to show');
+    mainWindow?.show();
+    console.log('[Main] Window shown');
+
+    // 개발 모드에서 DevTools 열기
+    if (isDev) {
+      console.log('[Main] Opening DevTools');
+      mainWindow?.webContents.openDevTools();
+    }
+  });
+
+  // 윈도우가 닫힐 때 로깅
+  mainWindow.on('close', (e) => {
+    console.log('[Main] Window closing...');
+  });
+
+  // 렌더러 프로세스 크래시 감지
+  mainWindow.webContents.on('render-process-gone', (event, details) => {
+    console.error('[Main] Renderer process gone:', details);
+  });
+
+  mainWindow.webContents.on('unresponsive', () => {
+    console.error('[Main] Window unresponsive');
+  });
+
+  // URL 로드 (개발 모드에서 재시도 로직 포함)
+  const loadWithRetry = async (retries = 5, delay = 1000) => {
+    for (let i = 0; i < retries; i++) {
+      try {
+        console.log(`[Main] Loading URL (attempt ${i + 1}/${retries}):`, RENDERER_URL);
+        await mainWindow!.loadURL(RENDERER_URL);
+        console.log('[Main] URL loaded successfully');
+        return;
+      } catch (err) {
+        console.error(`[Main] Failed to load URL (attempt ${i + 1}):`, err);
+        if (i < retries - 1) {
+          console.log(`[Main] Retrying in ${delay}ms...`);
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+      }
+    }
+    console.error('[Main] All load attempts failed');
+  };
+
+  loadWithRetry();
+
+  // 로드 에러 처리
+  mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {
+    console.error('[Main] Page load failed:', errorCode, errorDescription, validatedURL);
+    // 개발 모드에서 재시도
+    if (isDev && errorCode === -2) {
+      console.log('[Main] Retrying load after failure...');
+      setTimeout(() => loadWithRetry(3, 2000), 2000);
+    }
+  });
+
+  // 윈도우 상태 저장
+  mainWindow.on('close', () => {
+    if (mainWindow) {
+      const bounds = mainWindow.getBounds();
+      store.set('windowState', {
+        width: bounds.width,
+        height: bounds.height,
+        x: bounds.x,
+        y: bounds.y
+      });
+    }
+  });
+
+  // 윈도우 닫힘 처리
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  // 외부 링크는 기본 브라우저에서 열기
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+}
+
+// ==================== 애플리케이션 메뉴 (한글) ====================
+
+function createApplicationMenu(): void {
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: '파일',
+      submenu: [
+        {
+          label: '새 프로젝트',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => {
+            mainWindow?.webContents.send('menu-new-project');
+          }
+        },
+        {
+          label: '프로젝트 열기...',
+          accelerator: 'CmdOrCtrl+O',
+          click: async () => {
+            const result = await dialog.showOpenDialog(mainWindow!, {
+              properties: ['openDirectory'],
+              title: '프로젝트 폴더 선택'
+            });
+            if (!result.canceled && result.filePaths.length > 0) {
+              mainWindow?.webContents.send('menu-open-project', result.filePaths[0]);
+            }
+          }
+        },
+        {
+          label: '프로젝트 저장',
+          accelerator: 'CmdOrCtrl+S',
+          click: () => {
+            mainWindow?.webContents.send('menu-save-project');
+          }
+        },
+        { type: 'separator' },
+        {
+          label: '영상 내보내기...',
+          accelerator: 'CmdOrCtrl+E',
+          click: () => {
+            mainWindow?.webContents.send('menu-export-video');
+          }
+        },
+        { type: 'separator' },
+        {
+          label: '설정',
+          accelerator: 'CmdOrCtrl+,',
+          click: () => {
+            mainWindow?.webContents.send('menu-open-settings');
+          }
+        },
+        { type: 'separator' },
+        {
+          label: '종료',
+          accelerator: process.platform === 'darwin' ? 'Cmd+Q' : 'Alt+F4',
+          click: () => {
+            app.quit();
+          }
+        }
+      ]
+    },
+    {
+      label: '편집',
+      submenu: [
+        { label: '실행 취소', accelerator: 'CmdOrCtrl+Z', role: 'undo' },
+        { label: '다시 실행', accelerator: 'CmdOrCtrl+Shift+Z', role: 'redo' },
+        { type: 'separator' },
+        { label: '잘라내기', accelerator: 'CmdOrCtrl+X', role: 'cut' },
+        { label: '복사', accelerator: 'CmdOrCtrl+C', role: 'copy' },
+        { label: '붙여넣기', accelerator: 'CmdOrCtrl+V', role: 'paste' },
+        { label: '전체 선택', accelerator: 'CmdOrCtrl+A', role: 'selectAll' }
+      ]
+    },
+    {
+      label: '보기',
+      submenu: [
+        {
+          label: '새로고침',
+          accelerator: 'CmdOrCtrl+R',
+          click: () => {
+            mainWindow?.webContents.reload();
+          }
+        },
+        {
+          label: '강제 새로고침',
+          accelerator: 'CmdOrCtrl+Shift+R',
+          click: () => {
+            mainWindow?.webContents.reloadIgnoringCache();
+          }
+        },
+        { type: 'separator' },
+        {
+          label: '개발자 도구',
+          accelerator: 'F12',
+          click: () => {
+            mainWindow?.webContents.toggleDevTools();
+          }
+        },
+        { type: 'separator' },
+        { label: '확대', accelerator: 'CmdOrCtrl+Plus', role: 'zoomIn' },
+        { label: '축소', accelerator: 'CmdOrCtrl+-', role: 'zoomOut' },
+        { label: '원래 크기', accelerator: 'CmdOrCtrl+0', role: 'resetZoom' },
+        { type: 'separator' },
+        { label: '전체 화면', accelerator: 'F11', role: 'togglefullscreen' }
+      ]
+    },
+    {
+      label: '도움말',
+      submenu: [
+        {
+          label: 'Ganasu Studio 정보',
+          click: () => {
+            dialog.showMessageBox(mainWindow!, {
+              type: 'info',
+              title: 'Ganasu Studio 정보',
+              message: 'Ganasu Studio',
+              detail: `버전: ${app.getVersion()}\n\nAI 기반 영상 생성 도구\n\n© 2024 Ganasu Studio`
+            });
+          }
+        },
+        { type: 'separator' },
+        {
+          label: '업데이트 확인',
+          click: () => {
+            if (updateService) {
+              updateService.checkForUpdates();
+            }
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'GitHub 페이지',
+          click: () => {
+            shell.openExternal('https://github.com/ganasu-studio');
+          }
+        }
+      ]
+    }
+  ];
+
+  // macOS 전용 앱 메뉴 추가
+  if (process.platform === 'darwin') {
+    template.unshift({
+      label: app.getName(),
+      submenu: [
+        { label: 'Ganasu Studio 정보', role: 'about' },
+        { type: 'separator' },
+        { label: '서비스', role: 'services' },
+        { type: 'separator' },
+        { label: 'Ganasu Studio 숨기기', role: 'hide' },
+        { label: '다른 앱 숨기기', role: 'hideOthers' },
+        { label: '모두 보기', role: 'unhide' },
+        { type: 'separator' },
+        { label: '종료', role: 'quit' }
+      ]
+    });
+  }
+
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
+}
+
+// ==================== IPC 핸들러 등록 ====================
+
+function registerIpcHandlers(): void {
+  // API 핸들러 (Gemini, ElevenLabs)
+  registerApiHandlers(ipcMain, store);
+
+  // 파일 시스템 핸들러
+  registerFileHandlers(ipcMain, projectService);
+
+  // FFmpeg 핸들러
+  registerFFmpegHandlers(ipcMain, ffmpegService, mainWindow);
+
+  // 기본 핸들러들
+
+  // 다이얼로그
+  ipcMain.handle('show-save-dialog', async (_, options) => {
+    if (!mainWindow) return { canceled: true };
+    return dialog.showSaveDialog(mainWindow, options);
+  });
+
+  ipcMain.handle('show-open-dialog', async (_, options) => {
+    if (!mainWindow) return { canceled: true };
+    return dialog.showOpenDialog(mainWindow, options);
+  });
+
+  // 앱 정보
+  ipcMain.handle('get-app-info', () => ({
+    version: app.getVersion(),
+    name: app.getName(),
+    userData: app.getPath('userData'),
+    temp: app.getPath('temp')
+  }));
+
+  // 설정 저장/로드
+  ipcMain.handle('store-get', (_, key, defaultValue) => {
+    return store.get(key, defaultValue);
+  });
+
+  ipcMain.handle('store-set', (_, key, value) => {
+    store.set(key, value);
+    return true;
+  });
+
+  // 큐 상태
+  ipcMain.handle('get-queue-status', () => {
+    return queueService.getStatus();
+  });
+
+  // 작업 취소
+  ipcMain.handle('cancel-current-task', () => {
+    queueService.cancelCurrent();
+    ffmpegService.cancel();
+    return true;
+  });
+}
+
+// ==================== 앱 이벤트 ====================
+
+// 앱 준비 완료
+app.whenReady().then(() => {
+  console.log('[Main] App ready, starting initialization...');
+  console.log('[Main] isDev:', isDev);
+  console.log('[Main] RENDERER_URL:', RENDERER_URL);
+
+  setupAppPaths();
+  initializeDefaultSettings(); // 환경변수에서 기본 설정 로드
+  registerIpcHandlers();
+  createMainWindow();
+  createApplicationMenu();
+  console.log('[Main] Main window created with Korean menu');
+
+  // 자동 업데이트 서비스 초기화
+  updateService = new UpdateService(isDev);
+  if (mainWindow) {
+    updateService.setMainWindow(mainWindow);
+  }
+
+  // 프로덕션 모드에서 자동 업데이트 확인 (앱 시작 10초 후)
+  if (!isDev) {
+    setTimeout(() => {
+      console.log('[Main] Checking for updates...');
+      updateService.checkForUpdates();
+    }, 10000);
+  }
+
+  // macOS: dock 아이콘 클릭 시 윈도우 재생성
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createMainWindow();
+    }
+  });
+});
+
+// 모든 윈도우 닫힘 (macOS 제외)
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
+// 앱 종료 전 정리
+app.on('before-quit', async () => {
+  // 진행 중인 작업 정리
+  ffmpegService.cancel();
+  queueService.cancelAll();
+
+  // 임시 파일 정리
+  await projectService.cleanupTemp();
+});
+
+// 두 번째 인스턴스 방지 (프로덕션에서만 활성화)
+if (!isDev) {
+  const gotTheLock = app.requestSingleInstanceLock();
+  console.log('[Main] Got single instance lock:', gotTheLock);
+
+  if (!gotTheLock) {
+    console.log('[Main] Another instance is running, quitting...');
+    app.quit();
+  } else {
+    app.on('second-instance', () => {
+      // 이미 실행 중이면 기존 윈도우 포커스
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+      }
+    });
+  }
+} else {
+  console.log('[Main] Dev mode - skipping single instance lock');
+}
+
+// 에러 핸들링
+process.on('uncaughtException', (error) => {
+  console.error('Uncaught Exception:', error);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled Rejection:', reason);
+});

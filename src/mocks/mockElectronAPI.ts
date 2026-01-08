@@ -1,0 +1,644 @@
+/**
+ * Mock Electron API for Web Testing
+ *
+ * 웹 환경에서 Electron API를 시뮬레이션하여 UI 테스트 가능하게 함
+ * - localStorage를 사용한 설정 저장
+ * - 실제 API 호출로 기능 테스트 (Gemini, ElevenLabs)
+ */
+
+import type { ElectronAPI, ScriptAnalysisResult, ScriptMode } from '../types';
+
+// API Keys from environment (Vite)
+const getApiKeys = () => ({
+  gemini: localStorage.getItem('ganasu_geminiApiKey')?.replace(/"/g, '') || import.meta.env.VITE_GEMINI_API_KEY || '',
+  elevenlabs: localStorage.getItem('ganasu_elevenLabsApiKey')?.replace(/"/g, '') || import.meta.env.VITE_ELEVENLABS_API_KEY || '',
+  elevenLabsVoiceId: localStorage.getItem('ganasu_elevenLabsVoiceId')?.replace(/"/g, '') || import.meta.env.VITE_ELEVENLABS_VOICE_ID || '',
+});
+
+// 모의 이미지 (1x1 투명 PNG base64)
+const MOCK_IMAGE_PLACEHOLDER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+// 모의 오디오 (짧은 무음 MP3)
+const MOCK_AUDIO_PLACEHOLDER = new ArrayBuffer(0);
+
+// 진행률 콜백 저장
+let progressCallback: ((info: any) => void) | null = null;
+let queueCallback: ((status: any) => void) | null = null;
+let errorCallback: ((error: any) => void) | null = null;
+
+// 모의 프로젝트 데이터
+const mockProjects: Map<string, any> = new Map();
+
+/**
+ * Mock Electron API 구현
+ */
+export const mockElectronAPI: ElectronAPI = {
+  // === 앱 정보 ===
+  async getAppInfo() {
+    return {
+      name: 'Ganasu Studio (Web Test)',
+      version: '0.0.1-web-test',
+      userData: '/mock/userData',
+      temp: '/mock/temp',
+    };
+  },
+
+  // === 설정 (localStorage) ===
+  async storeGet<T>(key: string, defaultValue?: T): Promise<T> {
+    try {
+      const stored = localStorage.getItem(`ganasu_${key}`);
+      if (stored === null) {
+        return defaultValue as T;
+      }
+      return JSON.parse(stored) as T;
+    } catch {
+      return defaultValue as T;
+    }
+  },
+
+  async storeSet(key: string, value: unknown): Promise<boolean> {
+    try {
+      localStorage.setItem(`ganasu_${key}`, JSON.stringify(value));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  // === 다이얼로그 (모의) ===
+  async showSaveDialog(options) {
+    // 웹에서는 항상 모의 경로 반환
+    const filename = options.defaultPath || 'output.mp4';
+    return {
+      canceled: false,
+      filePath: `/mock/downloads/${filename}`,
+    };
+  },
+
+  async showOpenDialog(options) {
+    // 웹에서는 빈 배열 반환 (파일 선택 불가)
+    return {
+      canceled: true,
+      filePaths: [],
+    };
+  },
+
+  // === AI API (실제 API 호출) ===
+  async analyzeScript(script: string, options?: {
+    targetSceneCount?: number;
+    targetDuration?: number;
+    subtitlesPerScene?: string;
+    scriptMode?: ScriptMode;
+    stylePrompt?: string;
+  }): Promise<ScriptAnalysisResult> {
+    const { gemini: apiKey } = getApiKeys();
+
+    if (!apiKey) {
+      console.error('[Web Mock] Gemini API key not configured');
+      return { success: false, error: 'Gemini API key not configured' };
+    }
+
+    console.log('[Web Mock] Calling real Gemini API for script analysis...');
+
+    const {
+      targetSceneCount = 0,
+      targetDuration = 0,
+      subtitlesPerScene = '3-20',
+      scriptMode = 'preserve',
+      stylePrompt = ''
+    } = options || {};
+
+    const scriptLength = script.replace(/\s+/g, '').length;
+    const minOutput = Math.round(scriptLength * 0.9);
+    const maxOutput = Math.round(scriptLength * 1.1);
+
+    let sceneCountGuide = '30분 영상 기준 40~60개 Scene이 적절';
+    if (targetSceneCount > 0) {
+      sceneCountGuide = `정확히 약 ${targetSceneCount}개의 Scene으로 나누세요`;
+    } else if (targetDuration > 0) {
+      const estimatedScenes = Math.round(targetDuration * 2);
+      sceneCountGuide = `${targetDuration}분 영상이므로 약 ${estimatedScenes}개의 Scene으로 나누세요`;
+    }
+
+    const scriptModeGuide = scriptMode === 'preserve'
+      ? `[원문 100% 보존 모드] 모든 문장을 그대로 유지하세요. 요약/생략/압축 금지!`
+      : `[재생성 모드] 원문을 자연스럽게 다듬되 분량(${minOutput}~${maxOutput}자)을 유지하세요.`;
+
+    const systemInstruction = `당신은 애니메이션 제작 감독입니다.
+사용자가 제공하는 대본을 분석하여 지식 영상을 위한 장면(Scene)으로 나누세요.
+
+[스타일] ${stylePrompt || '일반적인 애니메이션 스타일'}
+
+${scriptModeGuide}
+
+핵심 규칙:
+1. 자막 분할: 각 Scene의 texts 배열에 15~35자 단위로 자막들을 넣으세요. Scene당 ${subtitlesPerScene}개 자막 권장.
+2. ${sceneCountGuide}
+3. visualPrompt: 영어로 작성, 'full 16:9 edge-to-edge background' 형식.
+4. JSON 응답: scenes, globalContext, mainCharacters 포함.
+
+모션 타입: zoomIn, zoomOut, panLeft, panRight, zoomInSlow, zoomOutSlow, shake, pulse, kenBurnsLeftUp, kenBurnsRightDown, rotate, tiltShift, breathe, float
+전환 효과: cut, fade, crossfade, slideLeft, slideRight, slideUp, slideDown, zoomFade, blur, wipeLeft, wipeRight`;
+
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: script }] }],
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: 'OBJECT',
+                properties: {
+                  scenes: {
+                    type: 'ARRAY',
+                    items: {
+                      type: 'OBJECT',
+                      properties: {
+                        texts: { type: 'ARRAY', items: { type: 'STRING' } },
+                        visualPrompt: { type: 'STRING' },
+                        motionType: { type: 'STRING' },
+                        transitionType: { type: 'STRING' }
+                      },
+                      required: ['texts', 'visualPrompt', 'motionType', 'transitionType']
+                    }
+                  },
+                  globalContext: { type: 'STRING' },
+                  mainCharacters: { type: 'ARRAY', items: { type: 'STRING' } }
+                },
+                required: ['scenes', 'globalContext', 'mainCharacters']
+              }
+            }
+          })
+        }
+      );
+
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        console.error('[Web Mock] Gemini API error:', errData);
+        return { success: false, error: `Gemini API 오류: ${errData.error?.message || response.status}` };
+      }
+
+      const data = await response.json();
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+      if (!text) {
+        return { success: false, error: '대본 분석 실패: 응답 없음' };
+      }
+
+      const result = JSON.parse(text);
+      const outputLength = result.scenes.reduce((sum: number, scene: any) =>
+        sum + scene.texts.join('').replace(/\s+/g, '').length, 0
+      );
+
+      console.log(`[Web Mock] Script analysis complete: ${result.scenes.length} scenes, ${outputLength} chars`);
+
+      return {
+        success: true,
+        scenes: result.scenes,
+        globalContext: result.globalContext || '',
+        mainCharacters: result.mainCharacters || [],
+        totalTextLength: outputLength
+      };
+
+    } catch (error: any) {
+      console.error('[Web Mock] Script analysis failed:', error);
+      return { success: false, error: error.message || 'Unknown error' };
+    }
+  },
+
+  async generateImage(prompt: string, options?: {
+    style?: string;
+    referenceImages?: string[];
+    maxRetries?: number;
+  }) {
+    const { gemini: apiKey } = getApiKeys();
+
+    if (!apiKey) {
+      console.error('[Web Mock] Gemini API key not configured');
+      return { success: false, error: 'Gemini API key not configured' };
+    }
+
+    console.log('[Web Mock] Calling real Gemini API for image generation...');
+
+    const maxRetries = options?.maxRetries ?? 3;
+    let lastError: string | null = null;
+
+    // 프롬프트 구성
+    let fullPrompt = prompt;
+    if (options?.style) {
+      fullPrompt = `[Style: ${options.style}] ${fullPrompt}`;
+    }
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        // Gemini 이미지 생성 API 호출 (imagen 모델 사용)
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: fullPrompt }] }],
+              generationConfig: {
+                responseModalities: ['TEXT', 'IMAGE']
+              }
+            })
+          }
+        );
+
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          lastError = errData.error?.message || `HTTP ${response.status}`;
+          console.warn(`[Attempt ${attempt}/${maxRetries}] Gemini API error:`, lastError);
+
+          if (attempt < maxRetries) {
+            await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
+            continue;
+          }
+          break;
+        }
+
+        const data = await response.json();
+        const parts = data.candidates?.[0]?.content?.parts;
+
+        if (!parts || parts.length === 0) {
+          lastError = 'Empty response parts';
+          if (attempt < maxRetries) {
+            await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
+            continue;
+          }
+          break;
+        }
+
+        // 이미지 데이터 찾기
+        const imagePart = parts.find((p: any) => p.inlineData);
+        if (imagePart?.inlineData?.data) {
+          const mimeType = imagePart.inlineData.mimeType || 'image/png';
+          console.log('[Web Mock] Image generated successfully');
+          return {
+            success: true,
+            imageData: `data:${mimeType};base64,${imagePart.inlineData.data}`,
+            imageUrl: `data:${mimeType};base64,${imagePart.inlineData.data}`
+          };
+        }
+
+        // 텍스트 응답 확인 (거부 메시지일 수 있음)
+        const textPart = parts.find((p: any) => p.text);
+        if (textPart?.text) {
+          console.warn(`[Attempt ${attempt}/${maxRetries}] Text response:`, textPart.text);
+          if (textPart.text.includes('safety') || textPart.text.includes('policy')) {
+            return { success: false, error: `이미지 생성 거부: ${textPart.text.substring(0, 100)}` };
+          }
+        }
+
+        lastError = 'No image data in response';
+        if (attempt < maxRetries) {
+          await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
+          continue;
+        }
+
+      } catch (error: any) {
+        console.error(`[Attempt ${attempt}/${maxRetries}] Error:`, error);
+        lastError = error.message;
+
+        if (attempt < maxRetries) {
+          await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
+          continue;
+        }
+      }
+    }
+
+    return {
+      success: false,
+      error: `이미지 생성 실패 (${maxRetries}회 시도): ${lastError || '알 수 없는 오류'}`
+    };
+  },
+
+  async generateTTS(text: string, voiceId: string, options?: {
+    stability?: number;
+    similarity?: number;
+    modelId?: string;
+  }) {
+    const { elevenlabs: apiKey } = getApiKeys();
+
+    if (!apiKey) {
+      console.error('[Web Mock] ElevenLabs API key not configured');
+      return { success: false, error: 'ElevenLabs API key not configured' };
+    }
+
+    if (!voiceId) {
+      return { success: false, error: '선택된 목소리가 없습니다.' };
+    }
+
+    console.log('[Web Mock] Calling real ElevenLabs API for TTS...');
+
+    try {
+      const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+        method: 'POST',
+        headers: {
+          'xi-api-key': apiKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          text,
+          model_id: options?.modelId ?? 'eleven_multilingual_v2',
+          voice_settings: {
+            stability: options?.stability ?? 0.5,
+            similarity_boost: options?.similarity ?? 0.75,
+            style: 0.0,
+            use_speaker_boost: true
+          }
+        })
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        const detail = errorData.detail?.message || `HTTP ${response.status}`;
+        if (response.status === 404) {
+          return { success: false, error: `선택하신 목소리(ID: ${voiceId})를 찾을 수 없습니다.` };
+        }
+        return { success: false, error: `ElevenLabs 오류: ${detail}` };
+      }
+
+      const audioBuffer = await response.arrayBuffer();
+      const estimatedDuration = audioBuffer.byteLength / (128 * 1000 / 8);
+
+      console.log('[Web Mock] TTS generated successfully');
+      return {
+        success: true,
+        audioData: audioBuffer,
+        duration: estimatedDuration
+      };
+
+    } catch (error: any) {
+      console.error('[Web Mock] TTS generation failed:', error);
+      return { success: false, error: error.message || 'Unknown error' };
+    }
+  },
+
+  async getVoices() {
+    const { elevenlabs: apiKey } = getApiKeys();
+
+    if (!apiKey) {
+      console.log('[Web Mock] ElevenLabs API key not configured, returning mock voices');
+      return {
+        success: true,
+        voices: [
+          { voice_id: 'mock_voice_1', name: '(API 키 필요)' },
+        ],
+      };
+    }
+
+    console.log('[Web Mock] Fetching real voice list from ElevenLabs...');
+
+    try {
+      const response = await fetch('https://api.elevenlabs.io/v1/voices', {
+        method: 'GET',
+        headers: { 'xi-api-key': apiKey }
+      });
+
+      if (!response.ok) {
+        return { success: false, error: '목소리 목록을 불러올 수 없습니다.' };
+      }
+
+      const data = await response.json();
+      const voices = data.voices.map((v: any) => ({
+        voice_id: v.voice_id,
+        name: v.name,
+        preview_url: v.preview_url
+      }));
+
+      console.log(`[Web Mock] Found ${voices.length} voices`);
+      return { success: true, voices };
+
+    } catch (error: any) {
+      console.error('[Web Mock] Get voices failed:', error);
+      return { success: false, error: error.message || 'Unknown error' };
+    }
+  },
+
+  async testElevenLabs(voiceId?: string) {
+    const { elevenlabs: apiKey } = getApiKeys();
+
+    if (!apiKey) {
+      return { success: false, message: 'ElevenLabs API key not configured' };
+    }
+
+    console.log('[Web Mock] Testing ElevenLabs connection...');
+
+    try {
+      const url = voiceId
+        ? `https://api.elevenlabs.io/v1/voices/${voiceId}`
+        : 'https://api.elevenlabs.io/v1/user';
+
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: { 'xi-api-key': apiKey }
+      });
+
+      if (response.ok) {
+        return { success: true, message: '연동 성공!' };
+      } else {
+        const err = await response.json().catch(() => ({}));
+        return { success: false, message: err.detail?.message || '잘못된 설정' };
+      }
+    } catch (e: any) {
+      return { success: false, message: e.message || '연결 실패' };
+    }
+  },
+
+  async validateApiKey(type: 'gemini' | 'elevenlabs', apiKey: string) {
+    console.log(`[Web Mock] Validating ${type} API key...`);
+
+    try {
+      if (type === 'gemini') {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`
+        );
+        return response.ok;
+      } else {
+        const response = await fetch('https://api.elevenlabs.io/v1/user', {
+          headers: { 'xi-api-key': apiKey }
+        });
+        return response.ok;
+      }
+    } catch {
+      return false;
+    }
+  },
+
+  // === 프로젝트 관리 (localStorage) ===
+  async createProject(name: string) {
+    const id = `project_${Date.now()}`;
+    const project = {
+      id,
+      name,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      settings: {
+        style: '',
+        voice: 'uyVNoMrnUku1dZyVEXwD', // 김서연 (여성) - ElevenLabs voice ID
+        resolution: { width: 1920, height: 1080 },
+        fps: 30,
+        subtitlesPerScene: '3-8',
+      },
+      scenes: [],
+    };
+
+    mockProjects.set(id, project);
+    localStorage.setItem(`ganasu_project_${id}`, JSON.stringify(project));
+
+    // 최근 프로젝트 목록 업데이트
+    const recentIds = JSON.parse(localStorage.getItem('ganasu_recent_projects') || '[]');
+    recentIds.unshift(id);
+    localStorage.setItem('ganasu_recent_projects', JSON.stringify(recentIds.slice(0, 10)));
+
+    return project;
+  },
+
+  async saveProject(project: any) {
+    mockProjects.set(project.id, project);
+    localStorage.setItem(`ganasu_project_${project.id}`, JSON.stringify(project));
+    return true;
+  },
+
+  async loadProject(projectId: string) {
+    const stored = localStorage.getItem(`ganasu_project_${projectId}`);
+    if (stored) {
+      return JSON.parse(stored);
+    }
+    throw new Error('Project not found');
+  },
+
+  async getRecentProjects() {
+    const recentIds = JSON.parse(localStorage.getItem('ganasu_recent_projects') || '[]');
+    const projects: any[] = [];
+
+    for (const id of recentIds) {
+      const stored = localStorage.getItem(`ganasu_project_${id}`);
+      if (stored) {
+        const project = JSON.parse(stored);
+        projects.push({
+          id: project.id,
+          name: project.name,
+          updatedAt: project.updatedAt,
+          sceneCount: project.scenes?.length || 0,
+        });
+      }
+    }
+
+    return projects;
+  },
+
+  async deleteProject(projectId: string) {
+    mockProjects.delete(projectId);
+    localStorage.removeItem(`ganasu_project_${projectId}`);
+
+    const recentIds = JSON.parse(localStorage.getItem('ganasu_recent_projects') || '[]');
+    const filtered = recentIds.filter((id: string) => id !== projectId);
+    localStorage.setItem('ganasu_recent_projects', JSON.stringify(filtered));
+
+    return true;
+  },
+
+  // === 파일 작업 (모의) ===
+  async saveImageToProject(projectId, sceneId, imageData) {
+    return `/mock/projects/${projectId}/images/${sceneId}.png`;
+  },
+
+  async saveAudioToProject(projectId, sceneId, subtitleId, audioData) {
+    return `/mock/projects/${projectId}/audio/${sceneId}_${subtitleId}.mp3`;
+  },
+
+  async getProjectPath(projectId) {
+    return `/mock/projects/${projectId}`;
+  },
+
+  // === 비디오 인코딩 (모의) ===
+  async encodeVideo(options) {
+    // 인코딩 시뮬레이션
+    for (let i = 0; i <= 100; i += 10) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      if (progressCallback) {
+        progressCallback({
+          type: 'encode',
+          percent: i,
+          stage: `인코딩 중... ${i}%`,
+        });
+      }
+    }
+    return '/mock/output/video.mp4';
+  },
+
+  async encodeVideoDirect(options) {
+    // 인코딩 시뮬레이션
+    const totalScenes = options.scenes?.length || 1;
+    for (let i = 0; i <= 100; i += 5) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (progressCallback) {
+        progressCallback({
+          type: 'encode',
+          percent: i,
+          stage: i < 100 ? `인코딩 중... ${i}%` : '완료!',
+        });
+      }
+    }
+    return {
+      success: true,
+      outputPath: options.outputPath || '/mock/output/video.mp4',
+    };
+  },
+
+  async cancelEncode() {
+    return true;
+  },
+
+  // === 큐 관리 (모의) ===
+  async getQueueStatus() {
+    return { pending: 0, processing: 0, completed: 0 };
+  },
+
+  async cancelCurrentTask() {
+    return true;
+  },
+
+  // === 이벤트 리스너 ===
+  onProgress(callback) {
+    progressCallback = callback;
+    return () => { progressCallback = null; };
+  },
+
+  onQueueUpdate(callback) {
+    queueCallback = callback;
+    return () => { queueCallback = null; };
+  },
+
+  onError(callback) {
+    errorCallback = callback;
+    return () => { errorCallback = null; };
+  },
+};
+
+/**
+ * 웹 환경인지 확인
+ */
+export function isWebEnvironment(): boolean {
+  return typeof window !== 'undefined' && !window.electronAPI;
+}
+
+/**
+ * Mock API 주입
+ */
+export function injectMockAPI(): void {
+  if (isWebEnvironment()) {
+    console.log('[Mock] Injecting Mock Electron API for web testing');
+    (window as any).electronAPI = mockElectronAPI;
+  }
+}
+
+export default mockElectronAPI;
