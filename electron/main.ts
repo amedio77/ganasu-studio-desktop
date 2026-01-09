@@ -409,6 +409,17 @@ function registerIpcHandlers(): void {
   });
 }
 
+// ==================== QueueService 이벤트 연결 ====================
+
+function setupQueueServiceEvents(): void {
+  // QueueService의 내부 이벤트를 Renderer로 전달
+  queueService.on('status-update', (status) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('queue-update', status);
+    }
+  });
+}
+
 // ==================== 앱 이벤트 ====================
 
 // 앱 준비 완료
@@ -421,6 +432,7 @@ app.whenReady().then(() => {
   setupAppPaths();
   initializeDefaultSettings(); // 환경변수에서 기본 설정 로드
   registerIpcHandlers();
+  setupQueueServiceEvents(); // QueueService 이벤트 연결
   createMainWindow();
   createApplicationMenu();
   logInfo('Main', 'Main window created with Korean menu');
