@@ -5,15 +5,20 @@
  * 원본 yt-studio-lite 서비스 로직 완전 통합
  */
 
-import { IpcMain } from 'electron';
+import { IpcMain, app } from 'electron';
 import Store from 'electron-store';
 import { GoogleGenAI, Type, Modality } from '@google/genai';
+import { ProjectService, ScriptAnalysisResult as ProjectScriptAnalysisResult } from '../services/ProjectService';
+import * as path from 'path';
+import * as fs from 'fs';
+import { logInfo, logError, logWarn, logDebug } from '../utils/logger';
 
 // ==================== 타입 정의 ====================
 
 export type ScriptMode = 'preserve' | 'regenerate';
 
 export interface ScriptAnalysisOptions {
+  projectId?: string;         // 프로젝트 ID (결과 저장용)
   targetSceneCount?: number;  // 목표 씬 개수 (0이면 자동)
   targetDuration?: number;    // 목표 영상 길이 (분, 0이면 자동)
   subtitlesPerScene?: string; // 씬당 자막 개수 범위 (예: "3-20")
@@ -68,6 +73,43 @@ interface ElevenLabsVoice {
   name: string;
   preview_url: string;
 }
+
+// ElevenLabs API 원본 응답 타입
+interface ElevenLabsVoiceRaw {
+  voice_id: string;
+  name: string;
+  preview_url: string;
+  category?: string;
+  labels?: Record<string, string>;
+}
+
+// Gemini API 응답 타입
+interface GeminiSceneResponse {
+  texts: string[];
+  visualPrompt: string;
+  motionType: string;
+  transitionType: string;
+}
+
+interface GeminiScriptAnalysisResponse {
+  scenes: GeminiSceneResponse[];
+  globalContext?: string;
+  mainCharacters?: string[];
+}
+
+// Gemini 이미지 컨텐츠 타입
+interface GeminiInlineData {
+  inlineData: {
+    mimeType: string;
+    data: string;
+  };
+}
+
+interface GeminiTextContent {
+  text: string;
+}
+
+type GeminiContentPart = GeminiInlineData | GeminiTextContent;
 
 // ==================== Gemini Client ====================
 
@@ -378,6 +420,27 @@ export function registerApiHandlers(ipcMain: IpcMain, store: Store): void {
    */
   ipcMain.handle('analyze-script', async (_, script: string, options: ScriptAnalysisOptions = {}): Promise<ScriptAnalysisResult> => {
     try {
+      // === 입력 검증 ===
+      if (typeof script !== 'string') {
+        logWarn('API', 'Invalid script type received', { type: typeof script });
+        return { success: false, error: 'Invalid script: must be a string' };
+      }
+
+      // 최대 크기 제한 (500KB)
+      const MAX_SCRIPT_SIZE = 500 * 1024;
+      if (script.length > MAX_SCRIPT_SIZE) {
+        logWarn('API', 'Script too large', { size: script.length, max: MAX_SCRIPT_SIZE });
+        return { success: false, error: `Script too large: ${script.length} bytes (max: ${MAX_SCRIPT_SIZE})` };
+      }
+
+      // 빈 스크립트 검증
+      const trimmedScript = script.trim();
+      if (!trimmedScript) {
+        return { success: false, error: 'Script cannot be empty' };
+      }
+
+      logDebug('API', 'Script analysis started', { scriptLength: script.length });
+
       const apiKey = store.get('geminiApiKey') as string;
       if (!apiKey) {
         return { success: false, error: 'Gemini API key not configured' };
@@ -387,12 +450,16 @@ export function registerApiHandlers(ipcMain: IpcMain, store: Store): void {
 
       // 기본값: 자막 개수 범위 확장 (3-8 → 3-20)
       const {
+        projectId,
         targetSceneCount = 0,
         targetDuration = 0,
         subtitlesPerScene = '3-20',
         scriptMode = 'preserve',
         stylePrompt = ''
       } = options;
+
+      // ProjectService 인스턴스 (결과 저장용)
+      const projectService = projectId ? new ProjectService() : null;
 
       // 입력 대본 글자수 계산
       const scriptLength = script.replace(/\s+/g, '').length; // 공백 제외 글자수
@@ -486,10 +553,21 @@ ${stylePrompt || '일반적인 애니메이션 스타일'}
 ${scriptModeGuide}
 
 핵심 규칙:
-1. 자막 분할: 각 Scene의 texts 배열에 자막들을 넣으세요.
-   - 한 자막당 15~35자 (자연스러운 끊어읽기 단위)
-   - Scene당 ${subtitlesPerScene}개 자막 권장
-   - 문장 중간에서 끊을 때는 자연스러운 위치에서
+1. 자막 분할 (매우 중요!):
+   - 각 Scene의 texts 배열에 자막 문장들을 넣으세요
+   - 한 자막당 반드시 20~50자 사이로 작성 (너무 짧으면 안됨!)
+   - Scene당 ${subtitlesPerScene}개 자막
+   - 자연스러운 문장 단위로 끊기 (조사, 어미 포함)
+
+   ✅ 좋은 예시:
+   texts: [
+     "인공지능의 역사는 1950년대로 거슬러 올라갑니다.",
+     "앨런 튜링이 '기계가 생각할 수 있는가'라는 질문을 던졌죠.",
+     "이후 수십 년간 AI 연구는 부침을 겪었습니다."
+   ]
+
+   ❌ 나쁜 예시 (너무 짧음):
+   texts: ["인공지능", "역사", "1950년대"]
 
 2. 시각적 그룹핑: 같은 시각적 상황은 하나의 Scene으로
    - ${sceneCountGuide}
@@ -536,11 +614,12 @@ ${scriptModeGuide}
    - wipeLeft/Right: 비교, 전후 대비`;
 
       const response = await client.models.generateContent({
-        model: 'gemini-2.5-flash-preview-05-20',
+        model: 'gemini-2.5-flash',
         contents: contentWithInstructions,
         config: {
           systemInstruction,
           responseMimeType: "application/json",
+          maxOutputTokens: 65536,  // JSON 잘림 방지: 최대 출력 토큰 설정
           responseSchema: {
             type: Type.OBJECT,
             properties: {
@@ -552,7 +631,7 @@ ${scriptModeGuide}
                     texts: {
                       type: Type.ARRAY,
                       items: { type: Type.STRING },
-                      description: "이 장면에서 순차적으로 표시될 자막들. 각 15~35자로 자연스럽게 끊어서 배열"
+                      description: "이 장면의 자막 문장들. 각 자막은 반드시 20~50자의 완전한 문장으로 작성. 예: '인공지능의 역사는 1950년대로 거슬러 올라갑니다.'"
                     },
                     visualPrompt: {
                       type: Type.STRING,
@@ -587,22 +666,129 @@ ${scriptModeGuide}
         }
       });
 
-      const text = response.text;
-      if (!text) {
+      const rawText = response.text;
+      if (!rawText) {
         return { success: false, error: '대본 분석 실패: 응답 없음' };
       }
 
-      const result = JSON.parse(text);
-
-      // 출력 검증: 분량 손실 감지
-      const outputLength = result.scenes.reduce((sum: number, scene: any) =>
-        sum + scene.texts.join('').replace(/\s+/g, '').length, 0
-      );
-
-      // preserve 모드에서 90% 미만이면 경고 (완전 실패 대신 경고만)
-      if (scriptMode === 'preserve' && outputLength < scriptLength * 0.9) {
-        console.warn(`⚠️ 분량 손실 감지: 입력 ${scriptLength}자 → 출력 ${outputLength}자 (${Math.round(outputLength / scriptLength * 100)}%)`);
+      // 🔍 디버그: 원본 응답 저장
+      const debugDir = path.join(app.getPath('userData'), 'debug');
+      if (!fs.existsSync(debugDir)) {
+        fs.mkdirSync(debugDir, { recursive: true });
       }
+      const debugFile = path.join(debugDir, `script-analysis-${Date.now()}.json`);
+      fs.writeFileSync(debugFile, rawText, 'utf-8');
+      logDebug('API', 'Debug file saved', { file: debugFile });
+
+      // JSON 응답 정제 (마크다운 코드 블록 제거, 공백 정리)
+      let text = rawText.trim();
+
+      // 마크다운 코드 블록 제거 (```json ... ``` 또는 ``` ... ```)
+      if (text.startsWith('```')) {
+        text = text.replace(/^```(?:json)?\s*\n?/, '').replace(/\n?```\s*$/, '');
+      }
+
+      // JSON 시작/끝 위치 찾기
+      const jsonStart = text.indexOf('{');
+      const jsonEnd = text.lastIndexOf('}');
+
+      if (jsonStart === -1 || jsonEnd === -1 || jsonStart > jsonEnd) {
+        logError('API', 'Invalid JSON response', { preview: text.substring(0, 500) });
+        return { success: false, error: '대본 분석 실패: 잘못된 JSON 형식' };
+      }
+
+      text = text.substring(jsonStart, jsonEnd + 1);
+
+      let result;
+      try {
+        result = JSON.parse(text);
+      } catch (parseError: unknown) {
+        // JSON 파싱 실패 시 상세 로그
+        const parseErrorMsg = parseError instanceof Error ? parseError.message : String(parseError);
+        logError('API', 'JSON Parse Error', {
+          error: parseErrorMsg,
+          responseLength: text.length,
+          preview: text.substring(0, 500),
+          ending: text.substring(Math.max(0, text.length - 300))
+        });
+
+        // 잘린 JSON 복구 시도: 마지막 완전한 객체까지만 파싱
+        try {
+          // scenes 배열이 잘렸을 가능성 - 마지막 유효한 위치 찾기
+          const lastValidEnd = text.lastIndexOf('},');
+          if (lastValidEnd > 0) {
+            const truncated = text.substring(0, lastValidEnd + 1) + '],"globalContext":"","mainCharacters":[]}';
+            result = JSON.parse(truncated);
+            logWarn('API', 'JSON truncated, partial parse');
+          } else {
+            throw parseError;
+          }
+        } catch {
+          return {
+            success: false,
+            error: `JSON 파싱 오류: ${parseErrorMsg}. 대본을 짧게 나누어 다시 시도해주세요.`
+          };
+        }
+      }
+
+      // 결과 유효성 검사
+      if (!result.scenes || !Array.isArray(result.scenes) || result.scenes.length === 0) {
+        logError('API', 'Invalid result structure', { preview: JSON.stringify(result).substring(0, 500) });
+        return { success: false, error: '대본 분석 실패: 씬이 생성되지 않았습니다.' };
+      }
+
+      // 출력 검증: 분량 계산
+      const outputLength = result.scenes.reduce((sum: number, scene: GeminiSceneResponse) => {
+        if (scene.texts && Array.isArray(scene.texts)) {
+          return sum + scene.texts.join('').replace(/\s+/g, '').length;
+        }
+        return sum;
+      }, 0);
+
+      // 분석 결과 구조화
+      const analysisResult: ProjectScriptAnalysisResult = {
+        timestamp: new Date().toISOString(),
+        input: {
+          script: script,
+          scriptMode,
+          targetSceneCount,
+          targetDuration,
+          subtitlesPerScene
+        },
+        output: {
+          sceneCount: result.scenes.length,
+          totalChars: outputLength,
+          globalContext: result.globalContext || '',
+          mainCharacters: result.mainCharacters || []
+        },
+        scenes: result.scenes.map((scene: GeminiSceneResponse, idx: number) => {
+          const texts = scene.texts || [];
+          return {
+            index: idx + 1,
+            textCount: texts.length,
+            totalChars: texts.join('').length,
+            avgCharsPerText: texts.length > 0 ? Math.round(texts.join('').length / texts.length) : 0,
+            texts: texts.map((t: string, i: number) => ({ index: i + 1, chars: t.length, text: t })),
+            visualPrompt: scene.visualPrompt,
+            motionType: scene.motionType,
+            transitionType: scene.transitionType
+          };
+        }),
+        rawResponse: rawText
+      };
+
+      // 프로젝트에 결과 저장 (projectId가 있는 경우)
+      if (projectService && projectId) {
+        const savedPath = projectService.saveScriptAnalysis(projectId, analysisResult);
+        logInfo('API', 'Script analysis saved to project', { path: savedPath });
+      }
+
+      // 디버그 폴더에도 저장 (백업용)
+      const parsedDebugFile = path.join(debugDir, `script-result-${Date.now()}.json`);
+      fs.writeFileSync(parsedDebugFile, JSON.stringify(analysisResult, null, 2), 'utf-8');
+      logDebug('API', 'Debug result saved', { file: parsedDebugFile });
+
+      logInfo('API', 'Script analysis completed', { sceneCount: result.scenes.length, totalChars: outputLength });
 
       return {
         success: true,
@@ -612,11 +798,12 @@ ${scriptModeGuide}
         totalTextLength: outputLength
       };
 
-    } catch (error: any) {
-      console.error('Script analysis failed:', error);
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('API', 'Script analysis failed', { error: errorMsg });
       return {
         success: false,
-        error: error.message || 'Unknown error'
+        error: errorMsg || 'Unknown error'
       };
     }
   });
@@ -626,6 +813,24 @@ ${scriptModeGuide}
    */
   ipcMain.handle('generate-image', async (_, prompt: string, options: ImageGenOptions = {}): Promise<ImageGenResult> => {
     try {
+      // === 입력 검증 ===
+      if (typeof prompt !== 'string') {
+        logWarn('API', 'Invalid prompt type for image generation', { type: typeof prompt });
+        return { success: false, error: 'Invalid prompt: must be a string' };
+      }
+
+      // 최대 프롬프트 크기 (10KB)
+      const MAX_PROMPT_SIZE = 10 * 1024;
+      if (prompt.length > MAX_PROMPT_SIZE) {
+        logWarn('API', 'Image prompt too large', { size: prompt.length, max: MAX_PROMPT_SIZE });
+        return { success: false, error: `Prompt too large: ${prompt.length} bytes (max: ${MAX_PROMPT_SIZE})` };
+      }
+
+      const trimmedPrompt = prompt.trim();
+      if (!trimmedPrompt) {
+        return { success: false, error: 'Prompt cannot be empty' };
+      }
+
       const apiKey = store.get('geminiApiKey') as string;
       if (!apiKey) {
         return { success: false, error: 'Gemini API key not configured' };
@@ -645,24 +850,82 @@ ${scriptModeGuide}
 
       // 참조 이미지 처리 (다중 이미지 지원)
       const characterInfo = options.characterDescription ? ` (Character: ${options.characterDescription})` : '';
-      let contents: any;
+      let contents: string | GeminiContentPart[];
+
+      // 참조 이미지 입력 확인
+      if (options.referenceImages) {
+        logDebug('API', 'Reference images received', {
+          count: options.referenceImages.length,
+          previews: options.referenceImages.map((img, idx) => ({ idx, preview: img.substring(0, 50) }))
+        });
+      }
 
       // 새로운 다중 참조 이미지 시스템 (referenceImages 배열)
       if (options.referenceImages && options.referenceImages.length > 0) {
-        const imageContents = options.referenceImages.map(imgData => {
-          // data:image/png;base64,xxx 형식에서 base64 데이터 추출
-          const matches = imgData.match(/^data:([^;]+);base64,(.+)$/);
-          if (matches) {
-            return { inlineData: { mimeType: matches[1], data: matches[2] } };
-          }
-          // 이미 base64만 있는 경우
-          return { inlineData: { mimeType: "image/png", data: imgData } };
-        });
+        const imageContents: GeminiInlineData[] = [];
 
-        contents = [
-          ...imageContents,
-          { text: `Using these reference images for style and character consistency, generate: ${fullPrompt}` }
-        ];
+        for (const imgData of options.referenceImages) {
+          // 1. data:image/xxx;base64,xxx 형식
+          const base64Match = imgData.match(/^data:([^;]+);base64,(.+)$/);
+          if (base64Match) {
+            logDebug('API', 'Base64 image detected', { mimeType: base64Match[1] });
+            imageContents.push({ inlineData: { mimeType: base64Match[1], data: base64Match[2] } });
+            continue;
+          }
+
+          // 2. 파일 경로 처리 (예: /image/paperbag-stickman.png)
+          if (imgData.startsWith('/')) {
+            logDebug('API', 'File path detected', { path: imgData });
+            try {
+              // 개발 모드: public 폴더, 프로덕션: resources 폴더
+              const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+              let imagePath: string;
+
+              if (isDev) {
+                // 개발 모드: public 폴더 기준
+                imagePath = path.join(process.cwd(), 'public', imgData);
+              } else {
+                // 프로덕션: resources 폴더 기준
+                imagePath = path.join(process.resourcesPath, 'public', imgData);
+              }
+
+              logDebug('API', 'Resolved file path', { imagePath });
+
+              if (fs.existsSync(imagePath)) {
+                const imageBuffer = fs.readFileSync(imagePath);
+                const ext = path.extname(imgData).toLowerCase();
+                const mimeType = ext === '.png' ? 'image/png'
+                  : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg'
+                  : ext === '.webp' ? 'image/webp'
+                  : 'image/png';
+                const base64Data = imageBuffer.toString('base64');
+
+                logDebug('API', 'File loaded successfully', { mimeType, size: base64Data.length });
+                imageContents.push({ inlineData: { mimeType, data: base64Data } });
+              } else {
+                logError('API', 'File not found', { imagePath });
+              }
+            } catch (err) {
+              logError('API', 'File read failed', { path: imgData, error: String(err) });
+            }
+            continue;
+          }
+
+          // 3. 순수 base64만 있는 경우 (폴백)
+          logWarn('API', 'Unknown format, trying as base64');
+          imageContents.push({ inlineData: { mimeType: "image/png", data: imgData } });
+        }
+
+        if (imageContents.length > 0) {
+          logInfo('API', 'Sending images to Gemini', { count: imageContents.length });
+          contents = [
+            ...imageContents,
+            { text: `Using these reference images for style and character consistency, generate: ${fullPrompt}` }
+          ];
+        } else {
+          logWarn('API', 'No valid reference images, sending text only');
+          contents = fullPrompt;
+        }
       }
       // 기존 단일 characterRef 지원 (하위 호환성)
       else if (options.characterRef) {
@@ -679,7 +942,7 @@ ${scriptModeGuide}
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           const response = await client.models.generateContent({
-            model: 'gemini-2.0-flash-preview-image-generation',
+            model: 'gemini-2.5-flash-image',
             contents,
             config: {
               responseModalities: [Modality.TEXT, Modality.IMAGE],
@@ -689,7 +952,7 @@ ${scriptModeGuide}
           // 응답 구조 확인
           const candidates = response.candidates;
           if (!candidates || candidates.length === 0) {
-            console.warn(`[Attempt ${attempt}/${maxRetries}] Empty candidates array`);
+            logWarn('API', 'Empty candidates array', { attempt, maxRetries });
             lastError = new Error("API 응답에 candidates가 없습니다. 잠시 후 다시 시도해주세요.");
             if (attempt < maxRetries) {
               await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
@@ -700,7 +963,7 @@ ${scriptModeGuide}
 
           const parts = candidates[0]?.content?.parts;
           if (!parts || parts.length === 0) {
-            console.warn(`[Attempt ${attempt}/${maxRetries}] Empty parts array`);
+            logWarn('API', 'Empty parts array', { attempt, maxRetries });
             lastError = new Error("API 응답에 parts가 없습니다.");
             if (attempt < maxRetries) {
               await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
@@ -722,7 +985,7 @@ ${scriptModeGuide}
           // 이미지가 없으면 텍스트 응답 확인 (거부 메시지일 수 있음)
           const textPart = parts.find(p => p.text);
           if (textPart?.text) {
-            console.warn(`[Attempt ${attempt}/${maxRetries}] Text response instead of image:`, textPart.text);
+            logWarn('API', 'Text response instead of image', { attempt, maxRetries, text: textPart.text.substring(0, 100) });
             // 컨텐츠 정책 거부인 경우 재시도 불필요
             if (textPart.text.includes('safety') || textPart.text.includes('policy') || textPart.text.includes('cannot')) {
               return { success: false, error: `이미지 생성 거부: ${textPart.text.substring(0, 100)}` };
@@ -741,21 +1004,22 @@ ${scriptModeGuide}
           }
           throw lastError;
 
-        } catch (error: any) {
-          console.error(`[Attempt ${attempt}/${maxRetries}] Image generation error:`, error.message);
-          lastError = error;
+        } catch (error: unknown) {
+          const errorMsg = error instanceof Error ? error.message : String(error);
+          logError('API', 'Image generation error', { attempt, maxRetries, error: errorMsg });
+          lastError = error instanceof Error ? error : new Error(errorMsg);
 
           // 인증 오류나 API 키 오류는 재시도 불필요
-          if (error.message?.includes('API key') || error.message?.includes('authentication') || error.message?.includes('401')) {
-            return { success: false, error: `API 키 오류: ${error.message}` };
+          if (errorMsg?.includes('API key') || errorMsg?.includes('authentication') || errorMsg?.includes('401')) {
+            return { success: false, error: `API 키 오류: ${errorMsg}` };
           }
 
           // Rate limit 오류는 지수 백오프로 더 오래 대기
-          if (error.message?.includes('rate') || error.message?.includes('quota') || error.message?.includes('429') || error.message?.includes('Resource has been exhausted')) {
+          if (errorMsg?.includes('rate') || errorMsg?.includes('quota') || errorMsg?.includes('429') || errorMsg?.includes('Resource has been exhausted')) {
             if (attempt < maxRetries) {
               // 지수 백오프: 10초, 20초, 40초, 80초 (최대 60초)
               const waitTime = Math.min(10000 * Math.pow(2, attempt - 1), 60000);
-              console.log(`Rate limit detected, waiting ${waitTime / 1000} seconds... (attempt ${attempt}/${maxRetries})`);
+              logInfo('API', 'Rate limit detected, waiting', { waitSeconds: waitTime / 1000, attempt, maxRetries });
               await new Promise(resolve => setTimeout(resolve, waitTime));
               continue;
             }
@@ -773,11 +1037,12 @@ ${scriptModeGuide}
         error: `이미지 생성 실패 (${maxRetries}회 시도): ${lastError?.message || '알 수 없는 오류'}`
       };
 
-    } catch (error: any) {
-      console.error('Image generation failed:', error);
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('API', 'Image generation failed', { error: errorMsg });
       return {
         success: false,
-        error: error.message || 'Unknown error'
+        error: errorMsg || 'Unknown error'
       };
     }
   });
@@ -839,11 +1104,12 @@ ${scriptModeGuide}
         duration: estimatedDuration
       };
 
-    } catch (error: any) {
-      console.error('TTS generation failed:', error);
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('API', 'TTS generation failed', { error: errorMsg });
       return {
         success: false,
-        error: error.message || 'Unknown error'
+        error: errorMsg || 'Unknown error'
       };
     }
   });
@@ -868,7 +1134,7 @@ ${scriptModeGuide}
       }
 
       const data = await response.json();
-      const voices = data.voices.map((v: any) => ({
+      const voices = data.voices.map((v: ElevenLabsVoiceRaw) => ({
         voice_id: v.voice_id,
         name: v.name,
         preview_url: v.preview_url
@@ -876,9 +1142,10 @@ ${scriptModeGuide}
 
       return { success: true, voices };
 
-    } catch (error: any) {
-      console.error('Get voices failed:', error);
-      return { success: false, error: error.message || 'Unknown error' };
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('API', 'Get voices failed', { error: errorMsg });
+      return { success: false, error: errorMsg || 'Unknown error' };
     }
   });
 
@@ -908,8 +1175,9 @@ ${scriptModeGuide}
         const err = await response.json().catch(() => ({}));
         return { success: false, message: err.detail?.message || '잘못된 설정' };
       }
-    } catch (e: any) {
-      return { success: false, message: e.message || '연결 실패' };
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : '연결 실패';
+      return { success: false, message: msg };
     }
   });
 

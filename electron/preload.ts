@@ -11,6 +11,7 @@ import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
 export type ScriptMode = 'preserve' | 'regenerate';
 
 export interface ScriptAnalysisOptions {
+  projectId?: string;         // 프로젝트 ID (결과 저장용)
   targetSceneCount?: number;  // 목표 씬 개수 (0이면 자동)
   targetDuration?: number;    // 목표 영상 길이 (분, 0이면 자동)
   subtitlesPerScene?: string; // 씬당 자막 개수 범위 (예: "3-20")
@@ -38,13 +39,47 @@ export interface ElevenLabsVoice {
   preview_url: string;
 }
 
+// 저장된 스크립트 분석 결과
+export interface StoredScriptAnalysisResult {
+  timestamp: string;
+  input: {
+    script: string;
+    scriptMode: string;
+    targetSceneCount: number;
+    targetDuration: number;
+    subtitlesPerScene: string;
+  };
+  output: {
+    sceneCount: number;
+    totalChars: number;
+    globalContext: string;
+    mainCharacters: string[];
+  };
+  scenes: {
+    index: number;
+    textCount: number;
+    totalChars: number;
+    avgCharsPerText: number;
+    texts: { index: number; chars: number; text: string }[];
+    visualPrompt: string;
+    motionType: string;
+    transitionType: string;
+  }[];
+  rawResponse?: string;
+}
+
+export interface ScriptAnalysisHistoryItem {
+  fileName: string;
+  timestamp: string;
+}
+
 export interface ElectronAPI {
   // App Info
   getAppInfo: () => Promise<AppInfo>;
 
   // Settings
   storeGet: <T>(key: string, defaultValue?: T) => Promise<T>;
-  storeSet: (key: string, value: any) => Promise<boolean>;
+  storeSet: (key: string, value: unknown) => Promise<boolean>;
 
   // Dialogs
   showSaveDialog: (options: SaveDialogOptions) => Promise<SaveDialogResult>;
@@ -70,6 +105,11 @@ export interface ElectronAPI {
   saveAudioToProject: (projectId: string, sceneId: string, subtitleId: string, audioData: ArrayBuffer) => Promise<string>;
   getProjectPath: (projectId: string) => Promise<string>;
 
+  // Script Analysis History
+  loadLatestScriptAnalysis: (projectId: string) => Promise<StoredScriptAnalysisResult | null>;
+  getScriptAnalysisHistory: (projectId: string) => Promise<ScriptAnalysisHistoryItem[]>;
+  loadScriptAnalysis: (projectId: string, fileName: string) => Promise<StoredScriptAnalysisResult | null>;
+
   // Video Encoding
   encodeVideo: (options: EncodeOptions) => Promise<string>;
   encodeVideoDirect: (options: DirectEncodeOptions) => Promise<DirectEncodeResult>;
@@ -85,7 +125,7 @@ export interface ElectronAPI {
   onError: (callback: (error: ErrorInfo) => void) => () => void;
 
   // Auto Update
-  checkForUpdates: () => Promise<any>;
+  checkForUpdates: () => Promise<{ updateInfo?: { version: string } } | null>;
   downloadUpdate: () => Promise<boolean>;
   installUpdate: () => Promise<void>;
   getVersion: () => Promise<string>;
@@ -276,7 +316,7 @@ interface ProgressInfo {
 interface ErrorInfo {
   type: string;
   message: string;
-  details?: any;
+  details?: { message?: string; stack?: string };
 }
 
 // ==================== API 노출 ====================
@@ -314,6 +354,11 @@ const electronAPI: ElectronAPI = {
   saveAudioToProject: (projectId, sceneId, subtitleId, audioData) =>
     ipcRenderer.invoke('save-audio-to-project', projectId, sceneId, subtitleId, audioData),
   getProjectPath: (projectId) => ipcRenderer.invoke('get-project-path', projectId),
+
+  // Script Analysis History
+  loadLatestScriptAnalysis: (projectId) => ipcRenderer.invoke('load-latest-script-analysis', projectId),
+  getScriptAnalysisHistory: (projectId) => ipcRenderer.invoke('get-script-analysis-history', projectId),
+  loadScriptAnalysis: (projectId, fileName) => ipcRenderer.invoke('load-script-analysis', projectId, fileName),
 
   // Video Encoding
   encodeVideo: (options) => ipcRenderer.invoke('encode-video', options),

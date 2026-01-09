@@ -401,6 +401,40 @@ export interface ScriptAnalysisResult {
   error?: string;
 }
 
+// 저장된 스크립트 분석 결과
+export interface StoredScriptAnalysisResult {
+  timestamp: string;
+  input: {
+    script: string;
+    scriptMode: string;
+    targetSceneCount: number;
+    targetDuration: number;
+    subtitlesPerScene: string;
+  };
+  output: {
+    sceneCount: number;
+    totalChars: number;
+    globalContext: string;
+    mainCharacters: string[];
+  };
+  scenes: {
+    index: number;
+    textCount: number;
+    totalChars: number;
+    avgCharsPerText: number;
+    texts: { index: number; chars: number; text: string }[];
+    visualPrompt: string;
+    motionType: string;
+    transitionType: string;
+  }[];
+  rawResponse?: string;
+}
+
+export interface ScriptAnalysisHistoryItem {
+  fileName: string;
+  timestamp: string;
+}
+
 // ===== Direct 인코딩 옵션 =====
 
 export interface DirectEncodeOptions {
@@ -452,6 +486,7 @@ export interface ElectronAPI {
 
   // AI API 호출
   analyzeScript(script: string, options?: {
+    projectId?: string;  // 프로젝트에 결과 저장
     targetSceneCount?: number;
     targetDuration?: number;
     subtitlesPerScene?: string;
@@ -487,6 +522,11 @@ export interface ElectronAPI {
   saveImageToProject(projectId: string, sceneId: string, imageData: string): Promise<string>;
   saveAudioToProject(projectId: string, sceneId: string, subtitleId: string, audioData: ArrayBuffer): Promise<string>;
   getProjectPath(projectId: string): Promise<string>;
+
+  // 스크립트 분석 이력
+  loadLatestScriptAnalysis(projectId: string): Promise<StoredScriptAnalysisResult | null>;
+  getScriptAnalysisHistory(projectId: string): Promise<ScriptAnalysisHistoryItem[]>;
+  loadScriptAnalysis(projectId: string, fileName: string): Promise<StoredScriptAnalysisResult | null>;
 
   // 비디오 인코딩
   encodeVideo(options: unknown): Promise<string>;

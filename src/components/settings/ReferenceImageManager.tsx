@@ -229,8 +229,16 @@ export const ReferenceImageManager: React.FC<ReferenceImageManagerProps> = ({
 
   // 이미지 삭제
   const handleDeleteImage = useCallback((type: ReferenceImageType, imageId: string) => {
-    const poolKey = getPoolKey(type);
+    // 삭제 확인 메시지
     const currentImages = getCategoryImages(type);
+    const imageToDelete = currentImages.find(img => img.id === imageId);
+    const imageName = imageToDelete?.name || '이 이미지';
+
+    if (!confirm(`"${imageName}"을(를) 삭제하시겠습니까?`)) {
+      return;
+    }
+
+    const poolKey = getPoolKey(type);
     const updatedImages = currentImages.filter(img => img.id !== imageId);
 
     updateImageGeneration({
@@ -314,9 +322,24 @@ export const ReferenceImageManager: React.FC<ReferenceImageManagerProps> = ({
     setActiveCategory('style');
   }, [referenceImages, updateImageGeneration]);
 
-  // 샘플 캐릭터 이미지 추가
+  // 샘플 캐릭터 이미지 추가 (중복 체크)
   const handleAddSampleCharacterImages = useCallback(() => {
-    const newCharacterImages: ReferenceImage[] = SAMPLE_CHARACTER_IMAGES.map((sample, index) => ({
+    // 이미 추가된 샘플 캐릭터 파일명 목록
+    const existingFiles = referenceImages.characters
+      .map(img => img.imageData || img.thumbnail)
+      .filter(Boolean);
+
+    // 아직 추가되지 않은 샘플만 필터링
+    const samplesToAdd = SAMPLE_CHARACTER_IMAGES.filter(
+      sample => !existingFiles.includes(sample.file)
+    );
+
+    if (samplesToAdd.length === 0) {
+      alert('모든 샘플 캐릭터가 이미 추가되어 있습니다.');
+      return;
+    }
+
+    const newCharacterImages: ReferenceImage[] = samplesToAdd.map((sample, index) => ({
       id: `sample-character-${Date.now()}-${index}`,
       type: 'character' as ReferenceImageType,
       name: sample.name,
@@ -336,6 +359,10 @@ export const ReferenceImageManager: React.FC<ReferenceImageManagerProps> = ({
 
     // 캐릭터 카테고리로 이동
     setActiveCategory('character');
+
+    // 추가된 캐릭터 알림
+    const addedNames = samplesToAdd.map(s => s.name).join(', ');
+    alert(`${samplesToAdd.length}개 캐릭터가 추가되었습니다: ${addedNames}`);
   }, [referenceImages, updateImageGeneration]);
 
   // 파일 입력 핸들러

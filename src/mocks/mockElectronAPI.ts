@@ -559,6 +559,32 @@ ${scriptModeGuide}
     return `/mock/projects/${projectId}`;
   },
 
+  // === 스크립트 분석 이력 (모의) ===
+  async loadLatestScriptAnalysis(projectId: string) {
+    const stored = localStorage.getItem(`ganasu_script_latest_${projectId}`);
+    if (stored) {
+      return JSON.parse(stored);
+    }
+    return null;
+  },
+
+  async getScriptAnalysisHistory(projectId: string) {
+    const historyKey = `ganasu_script_history_${projectId}`;
+    const stored = localStorage.getItem(historyKey);
+    if (stored) {
+      return JSON.parse(stored);
+    }
+    return [];
+  },
+
+  async loadScriptAnalysis(projectId: string, fileName: string) {
+    const stored = localStorage.getItem(`ganasu_script_${projectId}_${fileName}`);
+    if (stored) {
+      return JSON.parse(stored);
+    }
+    return null;
+  },
+
   // === 비디오 인코딩 (모의) ===
   async encodeVideo(options) {
     // 인코딩 시뮬레이션

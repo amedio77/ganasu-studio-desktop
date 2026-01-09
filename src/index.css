@@ -26,7 +26,19 @@
   --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.5);
 
-  --transition: 0.2s ease;
+  /* Premium Easing Functions */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-in-out-quart: cubic-bezier(0.76, 0, 0.24, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* Transition Presets */
+  --transition: 0.25s var(--ease-smooth);
+  --transition-fast: 0.15s var(--ease-smooth);
+  --transition-normal: 0.3s var(--ease-out-quart);
+  --transition-slow: 0.5s var(--ease-out-expo);
+  --transition-spring: 0.4s var(--ease-spring);
 }
 
 /* ==================== Base Styles ==================== */
@@ -2377,183 +2389,306 @@ body {
   justify-content: center;
 }
 
-/* ==================== Project Manager ==================== */
+/* ==================== Project Manager - Premium Redesign ==================== */
+
+/* Custom Scrollbar - Minimal */
+.project-manager::-webkit-scrollbar {
+  width: 6px;
+}
+
+.project-manager::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.project-manager::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 3px;
+}
+
+.project-manager::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.4);
+}
+
 .project-manager {
   width: 100%;
   height: 100vh;
-  background: linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%);
+  background: var(--bg-primary);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 60px 20px;
+  justify-content: center;
+  padding: 32px 24px;
   overflow-y: auto;
+  overflow-x: hidden;
+  position: relative;
+}
+
+/* Subtle background pattern */
+.project-manager::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(59, 130, 246, 0.08) 0%, transparent 50%),
+    radial-gradient(ellipse 60% 40% at 80% 100%, rgba(139, 92, 246, 0.06) 0%, transparent 50%);
+  pointer-events: none;
 }
 
 .project-manager-header {
   text-align: center;
-  margin-bottom: 48px;
+  margin-bottom: 32px;
+  position: relative;
+  z-index: 1;
+  animation: fadeInDown 0.6s var(--ease-out-expo) forwards;
+}
+
+@keyframes fadeInDown {
+  from {
+    opacity: 0;
+    transform: translateY(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .pm-logo {
-  width: 100px;
-  height: 100px;
+  width: 56px;
+  height: 56px;
   background: linear-gradient(135deg, var(--accent-blue) 0%, var(--accent-purple) 100%);
-  border-radius: 24px;
+  border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 0 auto 24px;
-  box-shadow: 0 8px 32px rgba(59, 130, 246, 0.3);
+  margin: 0 auto 16px;
+  box-shadow:
+    0 4px 20px rgba(59, 130, 246, 0.25),
+    0 0 0 1px rgba(255, 255, 255, 0.1) inset;
+  position: relative;
+}
+
+.pm-logo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(255,255,255,0.2) 0%, transparent 50%);
+  pointer-events: none;
 }
 
 .pm-logo svg {
   color: white;
+  width: 28px;
+  height: 28px;
 }
 
 .project-manager-header h1 {
-  font-size: 2.5rem;
-  font-weight: 800;
-  background: linear-gradient(135deg, var(--text-primary) 0%, var(--text-secondary) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  margin-bottom: 8px;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+  letter-spacing: -0.02em;
 }
 
 .project-manager-header p {
-  font-size: 1rem;
+  font-size: 0.813rem;
   color: var(--text-muted);
+  font-weight: 400;
+  letter-spacing: 0.01em;
 }
 
 .project-manager-content {
   width: 100%;
-  max-width: 800px;
+  max-width: 480px;
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 20px;
+  position: relative;
+  z-index: 1;
+  animation: fadeInUp 0.6s var(--ease-out-expo) 0.1s forwards;
+  opacity: 0;
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .pm-section {
-  background-color: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 16px;
-  padding: 24px;
+  background: rgba(15, 23, 42, 0.6);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(51, 65, 85, 0.5);
+  border-radius: 12px;
+  padding: 16px;
 }
 
 .pm-section h2 {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 1.1rem;
+  gap: 8px;
+  font-size: 0.75rem;
   font-weight: 600;
-  color: var(--text-primary);
-  margin-bottom: 20px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 12px;
 }
 
 .pm-section h2 svg {
-  color: var(--accent-blue);
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  opacity: 0.7;
 }
 
-/* New Project Button */
+/* New Project Button - Compact & Elegant */
 .pm-new-project-btn {
   width: 100%;
-  padding: 24px;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.1) 0%, rgba(139, 92, 246, 0.1) 100%);
-  border: 2px dashed var(--border-color);
-  border-radius: 12px;
+  padding: 14px 16px;
+  background: transparent;
+  border: 1px dashed rgba(59, 130, 246, 0.3);
+  border-radius: 8px;
   color: var(--text-secondary);
-  font-size: 1rem;
+  font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 12px;
-  transition: all var(--transition);
+  justify-content: center;
+  gap: 8px;
+  transition: all 0.25s var(--ease-smooth);
 }
 
 .pm-new-project-btn:hover {
   border-color: var(--accent-blue);
+  background: rgba(59, 130, 246, 0.08);
   color: var(--accent-blue);
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.15) 0%, rgba(139, 92, 246, 0.15) 100%);
 }
 
 .pm-new-project-btn svg {
-  opacity: 0.6;
+  width: 18px;
+  height: 18px;
+  opacity: 0.7;
 }
 
-/* Create Form */
+.pm-new-project-btn:hover svg {
+  opacity: 1;
+}
+
+/* Create Form - Refined */
 .pm-create-form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
 .pm-create-form input {
-  padding: 14px 16px;
-  font-size: 1rem;
-  background-color: var(--bg-primary);
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.875rem;
+  background-color: rgba(2, 6, 23, 0.6);
+  border: 1px solid rgba(51, 65, 85, 0.5);
+  border-radius: 8px;
   color: var(--text-primary);
   outline: none;
+  transition: all 0.2s var(--ease-smooth);
+}
+
+.pm-create-form input::placeholder {
+  color: var(--text-muted);
 }
 
 .pm-create-form input:focus {
   border-color: var(--accent-blue);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
 }
 
 .pm-create-actions {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   justify-content: flex-end;
 }
 
-/* Empty State */
+.pm-create-actions .btn {
+  padding: 8px 14px;
+  font-size: 0.813rem;
+}
+
+/* Empty State - Minimal */
 .pm-empty {
-  padding: 40px;
+  padding: 24px 16px;
   text-align: center;
   color: var(--text-muted);
 }
 
 .pm-empty svg {
-  margin-bottom: 12px;
-  opacity: 0.4;
+  margin-bottom: 8px;
+  opacity: 0.3;
+  width: 24px;
+  height: 24px;
 }
 
 .pm-empty p {
-  font-size: 0.9rem;
+  font-size: 0.813rem;
 }
 
-/* Project List */
+/* Project List - Compact Cards */
 .pm-project-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.pm-project-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.pm-project-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.pm-project-list::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.15);
+  border-radius: 2px;
 }
 
 .pm-project-card {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 16px;
-  background-color: var(--bg-tertiary);
-  border-radius: 12px;
+  gap: 12px;
+  padding: 10px 12px;
+  background: rgba(30, 41, 59, 0.4);
+  border: 1px solid transparent;
+  border-radius: 8px;
   cursor: pointer;
-  transition: all var(--transition);
+  transition: all 0.2s var(--ease-smooth);
   position: relative;
 }
 
 .pm-project-card:hover {
-  background-color: var(--bg-hover);
-  transform: translateX(4px);
+  background: rgba(30, 41, 59, 0.7);
+  border-color: rgba(59, 130, 246, 0.2);
 }
 
 .pm-project-thumbnail {
-  width: 80px;
-  height: 45px;
-  background-color: var(--bg-primary);
-  border-radius: 8px;
+  width: 48px;
+  height: 32px;
+  background: rgba(2, 6, 23, 0.5);
+  border-radius: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2569,6 +2704,9 @@ body {
 
 .pm-project-thumbnail svg {
   color: var(--text-muted);
+  width: 16px;
+  height: 16px;
+  opacity: 0.5;
 }
 
 .pm-project-info {
@@ -2577,30 +2715,31 @@ body {
 }
 
 .pm-project-info h3 {
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: 0.875rem;
+  font-weight: 500;
   color: var(--text-primary);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .pm-project-info p {
-  font-size: 0.8rem;
+  font-size: 0.688rem;
   color: var(--text-muted);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .pm-project-info .dot {
-  font-size: 0.5rem;
+  font-size: 0.4rem;
+  opacity: 0.5;
 }
 
 .pm-project-delete {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2610,14 +2749,20 @@ body {
   color: var(--text-muted);
   cursor: pointer;
   opacity: 0;
-  transition: all var(--transition);
+  transition: all 0.2s var(--ease-smooth);
+}
+
+.pm-project-delete svg {
+  width: 14px;
+  height: 14px;
 }
 
 .pm-project-card:hover .pm-project-delete {
-  opacity: 1;
+  opacity: 0.6;
 }
 
 .pm-project-delete:hover {
+  opacity: 1 !important;
   background-color: rgba(239, 68, 68, 0.1);
   color: var(--accent-red);
 }
@@ -4116,14 +4261,14 @@ body {
 
 .rim-image-overlay {
   position: absolute;
-  inset: 0;
-  background-color: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+  top: 2px;
+  left: 2px;
+  width: auto;
+  height: auto;
+  background: transparent;
   opacity: 0;
   transition: opacity var(--transition);
+  z-index: 10;
 }
 
 .rim-image-card:hover .rim-image-overlay {
@@ -4131,12 +4276,25 @@ body {
 }
 
 .rim-image-overlay .btn-icon {
-  background-color: rgba(255, 255, 255, 0.2);
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  background-color: rgba(0, 0, 0, 0.7);
   color: white;
+  border-radius: 4px;
+  font-size: 10px;
+}
+
+.rim-image-overlay .btn-icon svg {
+  width: 10px;
+  height: 10px;
 }
 
 .rim-image-overlay .btn-icon:hover {
   background-color: var(--accent-red);
+  transform: scale(1.1);
 }
 
 .rim-image-info {
@@ -5770,4 +5928,346 @@ body {
 
 .empty-state-v2 p {
   font-size: 13px;
+}
+
+/* ==================== Premium Animations ==================== */
+
+/* Fade In Up - for modals, panels, cards */
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Fade In Scale - for modals, dialogs */
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Slide In Right - for panels, sidebars */
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Slide In Left - for navigation */
+@keyframes slideInLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Pulse Glow - for active states */
+@keyframes pulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(59, 130, 246, 0);
+  }
+}
+
+/* Shimmer - for loading states */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+/* Bounce In - for success states */
+@keyframes bounceIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  50% {
+    transform: scale(1.05);
+  }
+  70% {
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ==================== Animation Utility Classes ==================== */
+
+.animate-fadeInUp {
+  animation: fadeInUp 0.4s var(--ease-out-expo) forwards;
+}
+
+.animate-fadeInScale {
+  animation: fadeInScale 0.3s var(--ease-out-quart) forwards;
+}
+
+.animate-slideInRight {
+  animation: slideInRight 0.4s var(--ease-out-expo) forwards;
+}
+
+.animate-slideInLeft {
+  animation: slideInLeft 0.3s var(--ease-out-quart) forwards;
+}
+
+.animate-bounceIn {
+  animation: bounceIn 0.5s var(--ease-spring) forwards;
+}
+
+/* Stagger Animation Delays */
+.stagger-1 { animation-delay: 0.05s; opacity: 0; }
+.stagger-2 { animation-delay: 0.1s; opacity: 0; }
+.stagger-3 { animation-delay: 0.15s; opacity: 0; }
+.stagger-4 { animation-delay: 0.2s; opacity: 0; }
+.stagger-5 { animation-delay: 0.25s; opacity: 0; }
+.stagger-6 { animation-delay: 0.3s; opacity: 0; }
+
+/* ==================== Enhanced Component Animations ==================== */
+
+/* Project Card - Subtle hover (compact design) */
+.pm-project-card {
+  transition:
+    background-color 0.2s var(--ease-smooth),
+    border-color 0.2s var(--ease-smooth);
+}
+
+.pm-project-card:hover {
+  /* No transform - subtle border highlight only */
+}
+
+/* Scene Card - Premium hover with lift effect */
+.scene-card {
+  transition:
+    transform 0.4s var(--ease-out-expo),
+    border-color 0.3s var(--ease-smooth),
+    box-shadow 0.4s var(--ease-out-expo);
+}
+
+.scene-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+}
+
+/* Button Premium Effects */
+.btn-primary,
+.btn-success {
+  transition:
+    transform 0.3s var(--ease-spring),
+    box-shadow 0.3s var(--ease-out-quart),
+    background-color 0.2s var(--ease-smooth);
+}
+
+.btn-primary:hover:not(:disabled),
+.btn-success:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 8px 25px rgba(59, 130, 246, 0.35);
+}
+
+.btn-primary:active:not(:disabled),
+.btn-success:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+  transition-duration: 0.1s;
+}
+
+/* New Project Button - Minimal elegance */
+.pm-new-project-btn {
+  transition:
+    border-color 0.25s var(--ease-smooth),
+    background 0.25s var(--ease-smooth),
+    color 0.25s var(--ease-smooth);
+}
+
+.pm-new-project-btn:hover {
+  /* No scale - subtle color change only */
+}
+
+/* Navigation Rail Items */
+.nav-rail-item {
+  transition:
+    background-color 0.25s var(--ease-smooth),
+    color 0.25s var(--ease-smooth),
+    transform 0.3s var(--ease-spring);
+}
+
+.nav-rail-item:hover {
+  transform: scale(1.05);
+}
+
+/* Workflow Steps */
+.workflow-step {
+  transition:
+    background-color 0.3s var(--ease-smooth),
+    transform 0.3s var(--ease-spring),
+    opacity 0.3s var(--ease-smooth);
+}
+
+.workflow-step:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+
+/* Style Chips - Smooth toggle */
+.style-chip,
+.style-chip-v2,
+.constraint-chip {
+  transition:
+    background-color 0.25s var(--ease-smooth),
+    border-color 0.25s var(--ease-smooth),
+    color 0.25s var(--ease-smooth),
+    transform 0.3s var(--ease-spring);
+}
+
+.style-chip:hover,
+.style-chip-v2:hover,
+.constraint-chip:hover {
+  transform: translateY(-2px);
+}
+
+/* Toggle Buttons */
+.toggle-btn {
+  transition:
+    background-color 0.25s var(--ease-smooth),
+    color 0.25s var(--ease-smooth),
+    transform 0.2s var(--ease-spring);
+}
+
+.toggle-btn:active {
+  transform: scale(0.95);
+}
+
+/* Preset Cards */
+.preset-card,
+.style-preset-btn {
+  transition:
+    background-color 0.3s var(--ease-smooth),
+    border-color 0.3s var(--ease-smooth),
+    transform 0.4s var(--ease-out-expo),
+    box-shadow 0.4s var(--ease-out-expo);
+}
+
+.preset-card:hover,
+.style-preset-btn:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.25);
+}
+
+/* Settings Panel Sections */
+.settings-section-header {
+  transition: background-color 0.25s var(--ease-smooth);
+}
+
+/* API Test Result */
+.api-test-result {
+  animation: fadeInUp 0.4s var(--ease-out-expo);
+}
+
+.api-test-result.success {
+  animation: bounceIn 0.5s var(--ease-spring);
+}
+
+/* Input Focus Effects */
+input:focus,
+textarea:focus,
+select:focus {
+  transition:
+    border-color 0.25s var(--ease-smooth),
+    box-shadow 0.25s var(--ease-smooth);
+}
+
+/* Scrollbar Smooth */
+::-webkit-scrollbar-thumb {
+  transition: background 0.25s var(--ease-smooth);
+}
+
+/* Reference Image Cards */
+.rim-image-card {
+  transition:
+    transform 0.4s var(--ease-out-expo),
+    opacity 0.3s var(--ease-smooth),
+    border-color 0.3s var(--ease-smooth);
+}
+
+.rim-image-card:hover {
+  transform: translateY(-4px) scale(1.02);
+}
+
+/* Profile Items */
+.profile-item {
+  transition:
+    background-color 0.25s var(--ease-smooth),
+    border-color 0.3s var(--ease-smooth),
+    transform 0.3s var(--ease-spring);
+}
+
+.profile-item:hover {
+  transform: translateX(4px);
+}
+
+/* Subtitle Items */
+.subtitle-item {
+  transition:
+    background-color 0.25s var(--ease-smooth),
+    max-height 0.4s var(--ease-out-expo);
+}
+
+.subtitle-header {
+  transition: background-color 0.2s var(--ease-smooth);
+}
+
+/* Progress Bar */
+.progress-fill {
+  transition: width 0.5s var(--ease-out-expo);
+}
+
+/* Icon Buttons */
+.btn-icon {
+  transition:
+    background-color 0.2s var(--ease-smooth),
+    color 0.2s var(--ease-smooth),
+    transform 0.25s var(--ease-spring);
+}
+
+.btn-icon:hover {
+  transform: scale(1.1);
+}
+
+.btn-icon:active {
+  transform: scale(0.9);
+}
+
+/* Shimmer Loading Effect */
+.shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--bg-tertiary) 25%,
+    var(--bg-hover) 50%,
+    var(--bg-tertiary) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
 }

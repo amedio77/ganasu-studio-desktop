@@ -4,16 +4,17 @@
  * GitHub Releases를 통한 자동 업데이트 지원
  */
 
-import { autoUpdater, UpdateCheckResult, UpdateInfo, ProgressInfo } from 'electron-updater';
+import { autoUpdater, UpdateCheckResult, UpdateInfo, ProgressInfo, Logger } from 'electron-updater';
 import { BrowserWindow, ipcMain, dialog } from 'electron';
 
 // 로깅 설정 (console 사용)
-autoUpdater.logger = {
-  info: (...args: any[]) => console.log('[Update]', ...args),
-  warn: (...args: any[]) => console.warn('[Update]', ...args),
-  error: (...args: any[]) => console.error('[Update]', ...args),
-  debug: (...args: any[]) => console.debug('[Update]', ...args)
-} as any;
+const updateLogger: Logger = {
+  info: (...args: unknown[]) => console.log('[Update]', ...args),
+  warn: (...args: unknown[]) => console.warn('[Update]', ...args),
+  error: (...args: unknown[]) => console.error('[Update]', ...args),
+  debug: (...args: unknown[]) => console.debug('[Update]', ...args)
+};
+autoUpdater.logger = updateLogger;
 
 export interface UpdateStatus {
   status: 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';

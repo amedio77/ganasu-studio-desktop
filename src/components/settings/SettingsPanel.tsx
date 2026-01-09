@@ -22,6 +22,12 @@ import {
   useAudioSettings,
   useVideoOutputSettings
 } from '../../contexts/SettingsContext';
+import type {
+  TTSProvider,
+  VideoCodec,
+  EncodingPreset,
+  SubtitleAnimation
+} from '../../types/settings';
 import ContentTypeSelector from './ContentTypeSelector';
 import ImageSettingsPanel from './ImageSettingsPanel';
 import { ScriptAnalysisPanel } from './ScriptAnalysisPanel';
@@ -202,7 +208,7 @@ const AudioSettingsTab: React.FC = () => {
           <label>{t('settings.audio.provider', 'TTS 제공자')}</label>
           <select
             value={audioSettings.tts.provider}
-            onChange={(e) => updateAudio({ tts: { provider: e.target.value as any } })}
+            onChange={(e) => updateAudio({ tts: { provider: e.target.value as TTSProvider } })}
           >
             <option value="elevenlabs">ElevenLabs</option>
             <option value="google">Google Cloud TTS</option>
@@ -459,7 +465,7 @@ const VideoSettingsTab: React.FC = () => {
           <select
             value={videoSettings.encoding.codec}
             onChange={(e) => updateVideoOutput({
-              encoding: { codec: e.target.value as any }
+              encoding: { codec: e.target.value as VideoCodec }
             })}
           >
             <option value="h264">H.264 (호환성 최고)</option>
@@ -505,7 +511,7 @@ const VideoSettingsTab: React.FC = () => {
           <select
             value={videoSettings.encoding.preset}
             onChange={(e) => updateVideoOutput({
-              encoding: { preset: e.target.value as any }
+              encoding: { preset: e.target.value as EncodingPreset }
             })}
           >
             <option value="ultrafast">{t('settings.video.ultrafast', '초고속')}</option>
@@ -603,7 +609,7 @@ const VideoSettingsTab: React.FC = () => {
               <select
                 value={videoSettings.subtitle.position}
                 onChange={(e) => updateVideoOutput({
-                  subtitle: { position: e.target.value as any }
+                  subtitle: { position: e.target.value as 'top' | 'center' | 'bottom' }
                 })}
               >
                 <option value="top">{t('settings.video.posTop', '상단')}</option>
@@ -617,7 +623,7 @@ const VideoSettingsTab: React.FC = () => {
               <select
                 value={videoSettings.subtitle.animation}
                 onChange={(e) => updateVideoOutput({
-                  subtitle: { animation: e.target.value as any }
+                  subtitle: { animation: e.target.value as SubtitleAnimation }
                 })}
               >
                 <option value="none">{t('settings.video.animNone', '없음')}</option>
@@ -690,8 +696,9 @@ const ApiSettingsTab: React.FC = () => {
       } else {
         setTestResult({ type: 'error', message: t('settings.api.geminiError', 'Gemini API 연결 실패') });
       }
-    } catch (error: any) {
-      setTestResult({ type: 'error', message: error.message || t('settings.api.geminiError', 'Gemini API 연결 실패') });
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : t('settings.api.geminiError', 'Gemini API 연결 실패');
+      setTestResult({ type: 'error', message: errorMsg });
     }
     setTestingGemini(false);
   };
@@ -706,8 +713,9 @@ const ApiSettingsTab: React.FC = () => {
       } else {
         setTestResult({ type: 'error', message: result?.message || t('settings.api.elevenLabsError', 'ElevenLabs API 연결 실패') });
       }
-    } catch (error: any) {
-      setTestResult({ type: 'error', message: error.message || t('settings.api.elevenLabsError', 'ElevenLabs API 연결 실패') });
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : t('settings.api.elevenLabsError', 'ElevenLabs API 연결 실패');
+      setTestResult({ type: 'error', message: errorMsg });
     }
     setTestingElevenLabs(false);
   };

@@ -26,6 +26,13 @@ import {
 import { SettingsPanel } from './components/settings';
 import { useImageGenerationSettings } from './contexts/SettingsContext';
 import { buildImagePromptWithSettings, buildImagePromptLegacy } from './utils/promptBuilder';
+import {
+  debugImageGenerationState,
+  debugBuildPromptResult,
+  debugGenerateImageCall,
+  debugGenerateImageResponse
+} from './utils/debugReferenceImages';
+import { logger, logInfo, logError, logWarn, logDebug } from './utils/logger';
 // New Layout Components
 import {
   NavigationRail, PanelType, WorkflowBar, WorkflowStep, ActionBar,
@@ -651,16 +658,16 @@ const ProjectManager: React.FC<ProjectManagerProps> = ({
     <div className="project-manager">
       <div className="project-manager-header">
         <div className="pm-logo">
-          <Layers size={48} />
+          <Layers size={28} />
         </div>
         <h1>Ganasu Studio</h1>
-        <p>AI 기반 영상 제작 스튜디오</p>
+        <p>AI 영상 제작 도구</p>
       </div>
 
       <div className="project-manager-content">
         {/* 새 프로젝트 */}
         <div className="pm-section">
-          <h2><Plus size={18} /> 새 프로젝트</h2>
+          <h2><Plus size={14} /> 새 프로젝트</h2>
           {isCreating ? (
             <div className="pm-create-form">
               <input
@@ -682,7 +689,7 @@ const ProjectManager: React.FC<ProjectManagerProps> = ({
             </div>
           ) : (
             <button className="pm-new-project-btn" onClick={() => setIsCreating(true)}>
-              <Plus size={24} />
+              <Plus size={18} />
               <span>새 프로젝트 만들기</span>
             </button>
           )}
@@ -690,25 +697,25 @@ const ProjectManager: React.FC<ProjectManagerProps> = ({
 
         {/* 최근 프로젝트 */}
         <div className="pm-section">
-          <h2><Clock size={18} /> 최근 프로젝트</h2>
+          <h2><Clock size={14} /> 최근 프로젝트</h2>
           {recentProjects.length === 0 ? (
             <div className="pm-empty">
-              <FileVideo size={32} />
+              <FileVideo size={24} />
               <p>최근 프로젝트가 없습니다</p>
             </div>
           ) : (
             <div className="pm-project-list">
-              {recentProjects.map((project) => (
+              {recentProjects.map((project, index) => (
                 <div
                   key={project.id}
-                  className="pm-project-card"
+                  className={`pm-project-card animate-fadeInUp stagger-${Math.min(index + 1, 6)}`}
                   onClick={() => onLoadProject(project.id)}
                 >
                   <div className="pm-project-thumbnail">
                     {project.thumbnailPath ? (
                       <img src={project.thumbnailPath} alt={project.name} />
                     ) : (
-                      <FileVideo size={28} />
+                      <FileVideo size={16} />
                     )}
                   </div>
                   <div className="pm-project-info">
@@ -726,7 +733,7 @@ const ProjectManager: React.FC<ProjectManagerProps> = ({
                       onDeleteProject(project.id);
                     }}
                   >
-                    <Trash2 size={16} />
+                    <Trash2 size={14} />
                   </button>
                 </div>
               ))}
@@ -853,10 +860,10 @@ export default function App() {
           const projects = await window.electronAPI.getRecentProjects() as ProjectSummary[];
           setRecentProjects(projects);
         } catch (e) {
-          console.warn('Failed to load recent projects:', e);
+          logWarn('App', 'Failed to load recent projects', { error: e instanceof Error ? e.message : String(e) });
         }
       } catch (error) {
-        console.error('Init error:', error);
+        logError('App', 'Init error', { error: error instanceof Error ? error.message : String(error) });
         setInitError(error instanceof Error ? error.message : String(error));
       } finally {
         setIsLoading(false);
@@ -923,12 +930,21 @@ export default function App() {
     storyContext?: string;
     mainCharacters?: string[];
   }) => {
-    // 새로운 설정이 활성화된 경우 (프롬프트 모듈이 있거나 참조 이미지가 있는 경우)
-    const hasNewSettings = imageGeneration.promptModules.some(m => m.enabled) ||
-      imageGeneration.referenceImages.characters.length > 0 ||
-      imageGeneration.referenceImages.backgrounds.length > 0 ||
-      imageGeneration.referenceImages.styles.length > 0;
+    // 🔍 디버그: imageGeneration 상태 출력
+    console.group('🔍 buildPromptForScene 호출');
+    debugImageGenerationState(imageGeneration);
 
+    // 새로운 설정이 활성화된 경우 (프롬프트 모듈이 있거나 활성화된 참조 이미지가 있는 경우)
+    // 참조 이미지는 enabled !== false인 것만 체크 (샘플 이미지는 기본 비활성화)
+    const hasNewSettings = imageGeneration.promptModules.some(m => m.enabled) ||
+      imageGeneration.referenceImages.characters.some(c => c.enabled !== false) ||
+      imageGeneration.referenceImages.backgrounds.some(b => b.enabled !== false) ||
+      imageGeneration.referenceImages.styles.some(s => s.enabled !== false) ||
+      imageGeneration.referenceImages.objects.some(o => o.enabled !== false);
+
+    logDebug('App', 'Image generation settings check', { hasNewSettings });
+
+    let result;
     if (hasNewSettings) {
       // 새로운 설정 시스템 사용 (레거시 styleConfig를 새 설정에 머지)
       const mergedSettings = {
@@ -951,14 +967,20 @@ export default function App() {
           vibrantColors: imageGeneration.constraints.vibrantColors || imageConstraints.vibrantColors,
         }
       };
-      return buildImagePromptWithSettings(visualPrompt, mergedSettings, context);
+      result = buildImagePromptWithSettings(visualPrompt, mergedSettings, context);
+    } else {
+      // 레거시 모드: 기존 buildImagePrompt 사용
+      result = {
+        prompt: buildImagePrompt(visualPrompt, styleConfig),
+        images: [] as string[]
+      };
     }
 
-    // 레거시 모드: 기존 buildImagePrompt 사용
-    return {
-      prompt: buildImagePrompt(visualPrompt, styleConfig),
-      images: [] as string[]
-    };
+    // 🔍 디버그: 결과 출력
+    debugBuildPromptResult(result);
+    console.groupEnd();
+
+    return result;
   }, [imageGeneration, stylePrompt, additionalPrompt, imageConstraints, styleConfig]);
 
   // === 커스텀 스타일 추가 ===
@@ -1002,7 +1024,7 @@ export default function App() {
       const result = await window.electronAPI.testElevenLabs(voiceId);
       setElStatus(result.success ? 'ok' : 'fail');
     } catch (error) {
-      console.error('ElevenLabs connection test failed:', error);
+      logError('App', 'ElevenLabs connection test failed', { error: error instanceof Error ? error.message : String(error) });
       setElStatus('fail');
     }
   };
@@ -1018,6 +1040,7 @@ export default function App() {
     try {
       // 1. 대본 분석 (Gemini API)
       const analysisResult = await window.electronAPI.analyzeScript(script, {
+        projectId: currentProjectId || undefined,  // 프로젝트에 결과 저장
         targetSceneCount,
         targetDuration,
         subtitlesPerScene,
@@ -1043,14 +1066,14 @@ export default function App() {
       setScenes(newScenes);
       setProductionProgress({ current: 1, total: 1, stage: `분석 완료 (${newScenes.length}개 씬)` });
 
-      console.log('Script analysis result:', {
+      logInfo('App', 'Script analysis result', {
         sceneCount: newScenes.length,
         globalContext: analysisResult.globalContext,
         mainCharacters: analysisResult.mainCharacters,
         totalTextLength: analysisResult.totalTextLength,
       });
     } catch (error) {
-      console.error('Production error:', error);
+      logError('App', 'Production error', { error: error instanceof Error ? error.message : String(error) });
       setProductionProgress({ current: 0, total: 0, stage: `오류: ${error instanceof Error ? error.message : String(error)}` });
     } finally {
       setIsProcessing(false);
@@ -1062,6 +1085,8 @@ export default function App() {
     const scene = scenes.find(s => s.id === sceneId);
     if (!scene) return;
 
+    logInfo('Scene', 'Starting image generation', { sceneId });
+
     setScenes(prev => prev.map(s =>
       s.id === sceneId ? { ...s, status: 'generating' } : s
     ));
@@ -1069,10 +1094,18 @@ export default function App() {
     try {
       // 새로운 통합 프롬프트 빌더 사용
       const { prompt: fullPrompt, images: referenceImages } = buildPromptForScene(scene.visualPrompt);
-      const result = await window.electronAPI.generateImage(fullPrompt, {
+
+      // 🔍 디버그: API 호출 파라미터
+      const apiOptions = {
         style: stylePrompt,
         referenceImages: referenceImages.length > 0 ? referenceImages : undefined
-      });
+      };
+      debugGenerateImageCall(fullPrompt, apiOptions);
+
+      const result = await window.electronAPI.generateImage(fullPrompt, apiOptions);
+
+      // 🔍 디버그: API 응답
+      debugGenerateImageResponse(result);
 
       if (result.success && result.imageData) {
         setScenes(prev => prev.map(s =>
@@ -1083,13 +1116,13 @@ export default function App() {
           } : s
         ));
       } else {
-        console.error('Image generation failed:', result.error);
+        logError('Scene', 'Image generation failed', { error: result.error });
         setScenes(prev => prev.map(s =>
           s.id === sceneId ? { ...s, status: 'error' } : s
         ));
       }
     } catch (error) {
-      console.error('Image generation error:', error);
+      logError('Scene', 'Image generation error', { error: error instanceof Error ? error.message : String(error) });
       setScenes(prev => prev.map(s =>
         s.id === sceneId ? { ...s, status: 'error' } : s
       ));
@@ -1152,14 +1185,14 @@ export default function App() {
           ));
           completed++;
         } else {
-          console.error(`Image generation failed for scene ${scene.id}:`, result.error);
+          logError('App', 'Image generation failed', { sceneId: scene.id, error: result.error });
           setScenes(prev => prev.map(s =>
             s.id === scene.id ? { ...s, status: 'error' } : s
           ));
           failed++;
         }
       } catch (error) {
-        console.error(`Image generation error for scene ${scene.id}:`, error);
+        logError('App', 'Image generation error', { sceneId: scene.id, error: error instanceof Error ? error.message : String(error) });
         setScenes(prev => prev.map(s =>
           s.id === scene.id ? { ...s, status: 'error' } : s
         ));
@@ -1294,11 +1327,11 @@ export default function App() {
           }));
           completed++;
         } else {
-          console.error(`TTS generation failed for "${item.text.substring(0, 30)}...":`, result.error);
+          logError('App', 'TTS generation failed', { text: item.text.substring(0, 30), error: result.error });
           failed++;
         }
       } catch (error) {
-        console.error(`TTS generation error for "${item.text.substring(0, 30)}...":`, error);
+        logError('App', 'TTS generation error', { text: item.text.substring(0, 30), error: error instanceof Error ? error.message : String(error) });
         failed++;
       }
 
@@ -1445,13 +1478,13 @@ export default function App() {
         });
 
         // 완료 알림
-        console.log('Video exported to:', encodeResult.outputPath);
+        logInfo('App', 'Video exported', { path: encodeResult.outputPath });
       } else {
         throw new Error(encodeResult.error || '인코딩 실패');
       }
 
     } catch (error) {
-      console.error('Video export error:', error);
+      logError('App', 'Video export error', { error: error instanceof Error ? error.message : String(error) });
       setProductionProgress({
         current: 0,
         total: 100,
@@ -1518,10 +1551,10 @@ export default function App() {
           return s;
         }));
       } else {
-        console.error('TTS generation failed:', result.error);
+        logError('App', 'Single TTS generation failed', { error: result.error });
       }
     } catch (error) {
-      console.error('TTS generation error:', error);
+      logError('App', 'Single TTS generation error', { error: error instanceof Error ? error.message : String(error) });
     }
   };
 
@@ -1540,7 +1573,7 @@ export default function App() {
     }
     audioRef.current = new Audio(audioUrl);
     audioRef.current.play().catch(err => {
-      console.error('Audio playback error:', err);
+      logError('App', 'Audio playback error', { error: err instanceof Error ? err.message : String(err), audioUrl });
     });
   };
 
@@ -1559,7 +1592,7 @@ export default function App() {
       const projects = await window.electronAPI.getRecentProjects() as ProjectSummary[];
       setRecentProjects(projects);
     } catch (error) {
-      console.error('Failed to create project:', error);
+      logError('App', 'Failed to create project', { error: error instanceof Error ? error.message : String(error) });
     }
   };
 
@@ -1584,14 +1617,14 @@ export default function App() {
         scenes
       };
 
-      await window.electronAPI.saveProject(project as any);
+      await window.electronAPI.saveProject(project);
       setHasUnsavedChanges(false);
 
       // 최근 프로젝트 목록 갱신
       const projects = await window.electronAPI.getRecentProjects() as ProjectSummary[];
       setRecentProjects(projects);
     } catch (error) {
-      console.error('Failed to save project:', error);
+      logError('App', 'Failed to save project', { error: error instanceof Error ? error.message : String(error) });
     } finally {
       setIsSaving(false);
     }
@@ -1600,11 +1633,24 @@ export default function App() {
   // === 프로젝트 불러오기 ===
   const loadProject = async (projectId: string) => {
     try {
+      logInfo('App', 'Loading project', { projectId });
       const project = await window.electronAPI.loadProject(projectId) as Project;
+
+      logInfo('App', 'Project loaded', {
+        id: project.id,
+        name: project.name,
+        scenesCount: project.scenes?.length || 0,
+        scenes: project.scenes?.map((s, i) => ({
+          index: i,
+          id: s.id?.substring(0, 8),
+          subtitlesCount: s.subtitles?.length || 0,
+          hasImage: !!s.imageUrl
+        }))
+      });
 
       setCurrentProjectId(project.id);
       setProjectName(project.name);
-      setScenes(project.scenes);
+      setScenes(project.scenes || []);
       setStylePrompt(project.settings.style);
       setVoiceId(project.settings.voice);
       setSubtitlesPerScene(project.settings.subtitlesPerScene);
@@ -1612,7 +1658,7 @@ export default function App() {
       setHasUnsavedChanges(false);
       setSelectedSceneId(null);
     } catch (error) {
-      console.error('Failed to load project:', error);
+      logError('App', 'Failed to load project', { error: error instanceof Error ? error.message : String(error) });
     }
   };
 
@@ -1654,16 +1700,50 @@ export default function App() {
       const projects = await window.electronAPI.getRecentProjects() as ProjectSummary[];
       setRecentProjects(projects);
     } catch (error) {
-      console.error('Failed to delete project:', error);
+      logError('App', 'Failed to delete project', { error: error instanceof Error ? error.message : String(error) });
     }
   };
 
-  // === 씬 변경 감지 ===
+  // === 씬 변경 감지 및 자동 저장 ===
   useEffect(() => {
     if (currentProjectId && scenes.length > 0) {
       setHasUnsavedChanges(true);
+
+      // 디바운스된 자동 저장 (2초 후)
+      const autoSaveTimer = setTimeout(async () => {
+        try {
+          const project: Project = {
+            id: currentProjectId,
+            name: projectName,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            settings: {
+              style: stylePrompt,
+              voice: voiceId,
+              resolution: { width: 1920, height: 1080 },
+              fps: 30,
+              subtitlesPerScene
+            },
+            scenes
+          };
+
+          logInfo('App', 'Auto-saving project', {
+            projectId: currentProjectId,
+            scenesCount: scenes.length,
+            firstSceneSubtitles: scenes[0]?.subtitles?.length || 0
+          });
+
+          await window.electronAPI.saveProject(project);
+          setHasUnsavedChanges(false);
+          logInfo('App', 'Auto-save completed');
+        } catch (error) {
+          logError('App', 'Auto-save failed', { error: error instanceof Error ? error.message : String(error) });
+        }
+      }, 2000);
+
+      return () => clearTimeout(autoSaveTimer);
     }
-  }, [scenes, currentProjectId]);
+  }, [scenes, currentProjectId, projectName, stylePrompt, voiceId, subtitlesPerScene]);
 
   // === 선택된 씬 가져오기 ===
   const selectedScene = scenes.find(s => s.id === selectedSceneId);
@@ -1837,7 +1917,7 @@ export default function App() {
                 {scenes.map((scene, index) => (
                   <div
                     key={scene.id}
-                    className={`scene-card ${selectedSceneId === scene.id ? 'selected' : ''} ${scene.selected ? 'checked' : ''}`}
+                    className={`scene-card ${selectedSceneId === scene.id ? 'selected' : ''} ${scene.selected ? 'checked' : ''} animate-fadeInUp stagger-${Math.min(index + 1, 6)}`}
                     onClick={() => setSelectedSceneId(scene.id === selectedSceneId ? null : scene.id)}
                   >
                     {/* 체크박스 */}

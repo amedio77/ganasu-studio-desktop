@@ -13,6 +13,41 @@ import { EventEmitter } from 'events';
 import { join, dirname, basename } from 'path';
 import { existsSync, mkdirSync, writeFileSync, unlinkSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
+import { logInfo, logError, logWarn, logDebug } from '../utils/logger';
+
+// ==================== 커스텀 에러 클래스 ====================
+
+/**
+ * FFmpeg 인코딩 에러 - 상세 컨텍스트 포함
+ */
+class FFmpegEncodeError extends Error {
+  public readonly stage: string;
+  public readonly inputFiles?: string[];
+  public readonly outputFile?: string;
+  public readonly ffmpegError?: string;
+
+  constructor(
+    message: string,
+    options: {
+      stage: string;
+      inputFiles?: string[];
+      outputFile?: string;
+      cause?: Error;
+    }
+  ) {
+    super(message);
+    this.name = 'FFmpegEncodeError';
+    this.stage = options.stage;
+    this.inputFiles = options.inputFiles;
+    this.outputFile = options.outputFile;
+    this.ffmpegError = options.cause?.message;
+
+    // Error cause (ES2022+)
+    if (options.cause) {
+      this.cause = options.cause;
+    }
+  }
+}
 
 // FFmpeg 경로 설정
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
@@ -83,12 +118,26 @@ export class FFmpegService extends EventEmitter {
     this.isCancelled = false;
     const { images, audioSegments, output, fps, resolution, codec, bitrate, enableSubtitle, subtitles } = options;
 
+    let currentStage = 'initialization';
+    const inputPaths = images.map(img => img.path);
+
+    logInfo('FFmpegService', 'Starting video encoding', {
+      imageCount: images.length,
+      audioSegmentCount: audioSegments.length,
+      output,
+      fps,
+      resolution,
+      codec
+    });
+
     try {
       // 1. 이미지 시퀀스 파일 생성
+      currentStage = 'image_sequence';
       this.emit('progress', { percent: 0, frames: 0, fps: 0, stage: '이미지 시퀀스 준비 중...' });
       const concatFile = await this.createImageConcatFile(images, fps);
 
       // 2. 무음 비디오 생성
+      currentStage = 'video_encoding';
       this.emit('progress', { percent: 10, frames: 0, fps: 0, stage: '비디오 인코딩 중...' });
       const tempVideo = join(this.tempDir, `video_${Date.now()}.mp4`);
       await this.createVideoFromImages(concatFile, tempVideo, { fps, resolution, codec, bitrate });
@@ -96,6 +145,7 @@ export class FFmpegService extends EventEmitter {
       // 3. 오디오 믹싱
       let videoWithAudio = tempVideo;
       if (audioSegments.length > 0) {
+        currentStage = 'audio_mixing';
         this.emit('progress', { percent: 70, frames: 0, fps: 0, stage: '오디오 믹싱 중...' });
         const tempAudio = await this.createMixedAudio(audioSegments);
         videoWithAudio = join(this.tempDir, `video_audio_${Date.now()}.mp4`);
@@ -109,6 +159,7 @@ export class FFmpegService extends EventEmitter {
       // 4. 자막 추가 (선택)
       let finalOutput = videoWithAudio;
       if (enableSubtitle && subtitles && subtitles.length > 0) {
+        currentStage = 'subtitle_burn';
         this.emit('progress', { percent: 85, frames: 0, fps: 0, stage: '자막 추가 중...' });
         const assFile = await this.createAssSubtitle(subtitles, resolution);
         finalOutput = join(this.tempDir, `final_${Date.now()}.mp4`);
@@ -119,6 +170,7 @@ export class FFmpegService extends EventEmitter {
       }
 
       // 5. 최종 파일 이동
+      currentStage = 'finalization';
       this.emit('progress', { percent: 95, frames: 0, fps: 0, stage: '파일 저장 중...' });
 
       // 출력 디렉토리 생성
@@ -137,13 +189,35 @@ export class FFmpegService extends EventEmitter {
 
       this.emit('progress', { percent: 100, frames: 0, fps: 0, stage: '완료!' });
 
+      logInfo('FFmpegService', 'Video encoding completed successfully', { output });
+
       return output;
 
     } catch (error) {
       if (this.isCancelled) {
-        throw new Error('Encoding cancelled');
+        logInfo('FFmpegService', 'Encoding cancelled by user');
+        throw new FFmpegEncodeError('Encoding cancelled by user', {
+          stage: currentStage,
+          outputFile: output
+        });
       }
-      throw error;
+
+      // 상세 에러 로깅
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      logError('FFmpegService', 'Encoding failed', {
+        stage: currentStage,
+        inputCount: inputPaths.length,
+        output,
+        error: errorMessage
+      });
+
+      // 상세 컨텍스트가 포함된 에러 던지기
+      throw new FFmpegEncodeError(`Encoding failed at stage: ${currentStage}`, {
+        stage: currentStage,
+        inputFiles: inputPaths,
+        outputFile: output,
+        cause: error instanceof Error ? error : new Error(String(error))
+      });
     }
   }
 
@@ -265,7 +339,12 @@ export class FFmpegService extends EventEmitter {
         })
         .on('error', (err) => {
           this.currentProcess = null;
-          // 오디오 믹싱 실패 시 무음 오디오 생성
+          // 오디오 믹싱 실패 시 무음 오디오 생성 (경고 로깅)
+          logWarn('FFmpegService', 'Audio mixing failed, falling back to silent audio', {
+            error: err.message || String(err),
+            segmentCount: segments.length,
+            duration: totalDuration
+          });
           this.createSilentAudio(totalDuration, outputAudio)
             .then(() => resolve(outputAudio))
             .catch(reject);

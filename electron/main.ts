@@ -25,6 +25,9 @@ import { registerApiHandlers } from './ipc/api-handlers';
 import { registerFileHandlers } from './ipc/file-handlers';
 import { registerFFmpegHandlers } from './ipc/ffmpeg-handlers';
 
+// Logger
+import { mainLogger, logInfo, logError, logWarn, logDebug } from './utils/logger';
+
 // ==================== 전역 변수 ====================
 
 let mainWindow: BrowserWindow | null = null;
@@ -58,7 +61,7 @@ function initializeDefaultSettings(): void {
   for (const [key, defaultValue] of Object.entries(defaults)) {
     if (!store.get(key) && defaultValue) {
       store.set(key, defaultValue);
-      console.log(`[Settings] Initialized ${key} from environment variable`);
+      logDebug('Settings', `Initialized ${key} from environment variable`);
     }
   }
 }
@@ -114,58 +117,52 @@ function createMainWindow(): void {
 
   // 윈도우 준비되면 표시
   mainWindow.once('ready-to-show', () => {
-    console.log('[Main] Window ready to show');
+    logInfo('Main', 'Window ready to show');
     mainWindow?.show();
-    console.log('[Main] Window shown');
-
-    // 개발 모드에서 DevTools 열기
-    if (isDev) {
-      console.log('[Main] Opening DevTools');
-      mainWindow?.webContents.openDevTools();
-    }
+    logInfo('Main', 'Window shown');
   });
 
   // 윈도우가 닫힐 때 로깅
-  mainWindow.on('close', (e) => {
-    console.log('[Main] Window closing...');
+  mainWindow.on('close', () => {
+    logInfo('Main', 'Window closing...');
   });
 
   // 렌더러 프로세스 크래시 감지
   mainWindow.webContents.on('render-process-gone', (event, details) => {
-    console.error('[Main] Renderer process gone:', details);
+    logError('Main', 'Renderer process gone', { reason: details.reason, exitCode: details.exitCode });
   });
 
   mainWindow.webContents.on('unresponsive', () => {
-    console.error('[Main] Window unresponsive');
+    logWarn('Main', 'Window unresponsive');
   });
 
   // URL 로드 (개발 모드에서 재시도 로직 포함)
   const loadWithRetry = async (retries = 5, delay = 1000) => {
     for (let i = 0; i < retries; i++) {
       try {
-        console.log(`[Main] Loading URL (attempt ${i + 1}/${retries}):`, RENDERER_URL);
+        logInfo('Main', `Loading URL (attempt ${i + 1}/${retries})`, { url: RENDERER_URL });
         await mainWindow!.loadURL(RENDERER_URL);
-        console.log('[Main] URL loaded successfully');
+        logInfo('Main', 'URL loaded successfully');
         return;
       } catch (err) {
-        console.error(`[Main] Failed to load URL (attempt ${i + 1}):`, err);
+        logError('Main', `Failed to load URL (attempt ${i + 1})`, { error: String(err) });
         if (i < retries - 1) {
-          console.log(`[Main] Retrying in ${delay}ms...`);
+          logDebug('Main', `Retrying in ${delay}ms...`);
           await new Promise(resolve => setTimeout(resolve, delay));
         }
       }
     }
-    console.error('[Main] All load attempts failed');
+    logError('Main', 'All load attempts failed');
   };
 
   loadWithRetry();
 
   // 로드 에러 처리
   mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {
-    console.error('[Main] Page load failed:', errorCode, errorDescription, validatedURL);
+    logError('Main', 'Page load failed', { errorCode, errorDescription, validatedURL });
     // 개발 모드에서 재시도
     if (isDev && errorCode === -2) {
-      console.log('[Main] Retrying load after failure...');
+      logDebug('Main', 'Retrying load after failure...');
       setTimeout(() => loadWithRetry(3, 2000), 2000);
     }
   });
@@ -416,16 +413,17 @@ function registerIpcHandlers(): void {
 
 // 앱 준비 완료
 app.whenReady().then(() => {
-  console.log('[Main] App ready, starting initialization...');
-  console.log('[Main] isDev:', isDev);
-  console.log('[Main] RENDERER_URL:', RENDERER_URL);
+  // Logger 초기화 (app ready 후에만 가능)
+  mainLogger.initialize();
+
+  logInfo('Main', 'App ready, starting initialization...', { isDev, RENDERER_URL });
 
   setupAppPaths();
   initializeDefaultSettings(); // 환경변수에서 기본 설정 로드
   registerIpcHandlers();
   createMainWindow();
   createApplicationMenu();
-  console.log('[Main] Main window created with Korean menu');
+  logInfo('Main', 'Main window created with Korean menu');
 
   // 자동 업데이트 서비스 초기화
   updateService = new UpdateService(isDev);
@@ -436,7 +434,7 @@ app.whenReady().then(() => {
   // 프로덕션 모드에서 자동 업데이트 확인 (앱 시작 10초 후)
   if (!isDev) {
     setTimeout(() => {
-      console.log('[Main] Checking for updates...');
+      logInfo('Main', 'Checking for updates...');
       updateService.checkForUpdates();
     }, 10000);
   }
@@ -469,10 +467,10 @@ app.on('before-quit', async () => {
 // 두 번째 인스턴스 방지 (프로덕션에서만 활성화)
 if (!isDev) {
   const gotTheLock = app.requestSingleInstanceLock();
-  console.log('[Main] Got single instance lock:', gotTheLock);
+  logInfo('Main', 'Single instance lock', { gotTheLock });
 
   if (!gotTheLock) {
-    console.log('[Main] Another instance is running, quitting...');
+    logWarn('Main', 'Another instance is running, quitting...');
     app.quit();
   } else {
     app.on('second-instance', () => {
@@ -484,14 +482,14 @@ if (!isDev) {
     });
   }
 } else {
-  console.log('[Main] Dev mode - skipping single instance lock');
+  logDebug('Main', 'Dev mode - skipping single instance lock');
 }
 
 // 에러 핸들링
 process.on('uncaughtException', (error) => {
-  console.error('Uncaught Exception:', error);
+  logError('Main', 'Uncaught Exception', { error: error.message, stack: error.stack });
 });
 
 process.on('unhandledRejection', (reason) => {
-  console.error('Unhandled Rejection:', reason);
+  logError('Main', 'Unhandled Rejection', { reason: String(reason) });
 });

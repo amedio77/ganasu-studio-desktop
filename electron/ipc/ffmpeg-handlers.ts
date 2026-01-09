@@ -5,12 +5,36 @@
  */
 
 import { IpcMain, BrowserWindow } from 'electron';
-import { join } from 'path';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { join, resolve, relative } from 'path';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import { FFmpegService, EncodeOptions as FFmpegEncodeOptions, ImageInput, AudioSegment, SubtitleInput } from '../services/FFmpegService';
+import { logInfo, logError, logWarn, logDebug } from '../utils/logger';
+
+// ==================== 보안 유틸리티 ====================
+
+/**
+ * 경로가 기준 디렉토리 내에 있는지 검증 (디렉토리 트래버설 방지)
+ */
+function isPathSafe(basePath: string, targetPath: string): boolean {
+  const resolvedBase = resolve(basePath);
+  const resolvedTarget = resolve(basePath, targetPath);
+  const relativePath = relative(resolvedBase, resolvedTarget);
+
+  // 상위 디렉토리로 이동하는 경로 차단
+  return !relativePath.startsWith('..') && !relativePath.startsWith('/');
+}
 
 // ==================== 타입 정의 ====================
+
+// FFmpeg 진행률 이벤트 타입
+interface FFmpegProgress {
+  frames?: number;
+  percent?: number;
+  stage?: string;
+  fps?: number;
+  timemark?: string;
+}
 
 interface EncodeRequest {
   projectId: string;
@@ -99,13 +123,25 @@ export function registerFFmpegHandlers(
       let currentTime = 0;
 
       for (const scene of scenes) {
-        // 이미지 경로 확인
-        const imagePath = scene.imagePath
-          ? join(request.projectPath, scene.imagePath)
-          : null;
+        // 이미지 경로 보안 검증 및 확인
+        if (!scene.imagePath) {
+          logWarn('FFmpeg', 'Scene has no image path', { sceneId: scene.id });
+          continue;
+        }
 
-        if (!imagePath || !existsSync(imagePath)) {
-          console.warn(`Image not found for scene ${scene.id}, skipping`);
+        // 디렉토리 트래버설 방지
+        if (!isPathSafe(request.projectPath, scene.imagePath)) {
+          logError('FFmpeg', 'Invalid path traversal attempt blocked', {
+            sceneId: scene.id,
+            imagePath: scene.imagePath
+          });
+          continue;
+        }
+
+        const imagePath = join(request.projectPath, scene.imagePath);
+
+        if (!existsSync(imagePath)) {
+          logWarn('FFmpeg', 'Image not found for scene, skipping', { sceneId: scene.id, imagePath });
           continue;
         }
 
@@ -155,7 +191,7 @@ export function registerFFmpegHandlers(
       }
 
       // 진행률 리스너 설정
-      const progressHandler = (progress: any) => {
+      const progressHandler = (progress: FFmpegProgress) => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('progress', {
             type: 'encode',
@@ -192,15 +228,21 @@ export function registerFFmpegHandlers(
         ffmpegService.off('progress', progressHandler);
       }
 
-    } catch (error: any) {
-      console.error('Video encoding failed:', error);
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      const errorStack = error instanceof Error ? error.stack : undefined;
+
+      logError('FFmpeg', 'Video encoding failed', {
+        error: errorMsg,
+        stack: errorStack
+      });
 
       // 에러 전송
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('error', {
           type: 'encode',
-          message: error.message || 'Encoding failed',
-          details: error
+          message: errorMsg || 'Encoding failed',
+          details: { message: errorMsg, stack: errorStack }
         });
       }
 
@@ -240,7 +282,7 @@ export function registerFFmpegHandlers(
 
         // 이미지 저장
         if (!scene.imageData) {
-          console.warn(`Scene ${scene.id} has no image data, skipping`);
+          logWarn('FFmpeg', 'Scene has no image data, skipping', { sceneId: scene.id });
           continue;
         }
 
@@ -304,7 +346,7 @@ export function registerFFmpegHandlers(
       }
 
       // 진행률 리스너 설정
-      const progressHandler = (progress: any) => {
+      const progressHandler = (progress: FFmpegProgress) => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('progress', {
             type: 'encode',
@@ -344,27 +386,36 @@ export function registerFFmpegHandlers(
         for (const file of tempFiles) {
           try {
             if (existsSync(file)) {
-              require('fs').unlinkSync(file);
+              unlinkSync(file);
             }
           } catch (e) {
-            console.warn('Failed to delete temp file:', file);
+            logWarn('FFmpeg', 'Failed to delete temp file', {
+              file,
+              error: e instanceof Error ? e.message : String(e)
+            });
           }
         }
       }
 
-    } catch (error: any) {
-      console.error('Direct video encoding failed:', error);
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      const errorStack = error instanceof Error ? error.stack : undefined;
+
+      logError('FFmpeg', 'Direct video encoding failed', {
+        error: errorMsg,
+        stack: errorStack
+      });
 
       // 에러 전송
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('error', {
           type: 'encode',
-          message: error.message || 'Encoding failed',
-          details: error
+          message: errorMsg || 'Encoding failed',
+          details: { message: errorMsg, stack: errorStack }
         });
       }
 
-      return { success: false, error: error.message || 'Encoding failed' };
+      return { success: false, error: errorMsg || 'Encoding failed' };
     }
   });
 

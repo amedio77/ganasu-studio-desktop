@@ -20,6 +20,7 @@ import {
   statSync
 } from 'fs';
 import { v4 as uuidv4 } from 'uuid';
+import { logInfo, logError, logDebug, logWarn } from '../utils/logger';
 
 // ==================== 타입 정의 ====================
 
@@ -67,6 +68,34 @@ export interface ProjectSummary {
   updatedAt: string;
   sceneCount: number;
   thumbnailPath?: string;
+}
+
+export interface ScriptAnalysisResult {
+  timestamp: string;
+  input: {
+    script: string;
+    scriptMode: string;
+    targetSceneCount: number;
+    targetDuration: number;
+    subtitlesPerScene: string;
+  };
+  output: {
+    sceneCount: number;
+    totalChars: number;
+    globalContext: string;
+    mainCharacters: string[];
+  };
+  scenes: {
+    index: number;
+    textCount: number;
+    totalChars: number;
+    avgCharsPerText: number;
+    texts: { index: number; chars: number; text: string }[];
+    visualPrompt: string;
+    motionType: string;
+    transitionType: string;
+  }[];
+  rawResponse?: string;
 }
 
 // ==================== Project Service ====================
@@ -141,9 +170,19 @@ export class ProjectService {
       const metaPath = join(projectDir, 'project.json');
       writeFileSync(metaPath, JSON.stringify(project, null, 2), 'utf-8');
 
+      logInfo('ProjectService', 'Project saved', {
+        id: project.id,
+        name: project.name,
+        scenesCount: project.scenes?.length || 0,
+        path: metaPath
+      });
+
       return true;
     } catch (error) {
-      console.error('Failed to save project:', error);
+      logError('ProjectService', 'Failed to save project', {
+        error: error instanceof Error ? error.message : String(error),
+        projectId: project.id
+      });
       return false;
     }
   }
@@ -156,14 +195,34 @@ export class ProjectService {
       const projectDir = join(this.projectsDir, projectId);
       const metaPath = join(projectDir, 'project.json');
 
+      logDebug('ProjectService', 'Loading project', {
+        projectId,
+        path: metaPath,
+        exists: existsSync(metaPath)
+      });
+
       if (!existsSync(metaPath)) {
+        logWarn('ProjectService', 'Project file not found', { projectId, path: metaPath });
         return null;
       }
 
       const data = readFileSync(metaPath, 'utf-8');
-      return JSON.parse(data) as Project;
+      const project = JSON.parse(data) as Project;
+
+      logInfo('ProjectService', 'Project loaded', {
+        id: project.id,
+        name: project.name,
+        scenesCount: project.scenes?.length || 0,
+        firstSceneId: project.scenes?.[0]?.id?.substring(0, 8),
+        hasFirstSceneImage: !!project.scenes?.[0]?.imagePath
+      });
+
+      return project;
     } catch (error) {
-      console.error('Failed to load project:', error);
+      logError('ProjectService', 'Failed to load project', {
+        error: error instanceof Error ? error.message : String(error),
+        projectId
+      });
       return null;
     }
   }
@@ -181,7 +240,7 @@ export class ProjectService {
 
       return true;
     } catch (error) {
-      console.error('Failed to delete project:', error);
+      logError('ProjectService', 'Failed to delete project', { error: String(error) });
       return false;
     }
   }
@@ -230,7 +289,7 @@ export class ProjectService {
         new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
       );
     } catch (error) {
-      console.error('Failed to get recent projects:', error);
+      logError('ProjectService', 'Failed to get recent projects', { error: String(error) });
       return [];
     }
   }
@@ -312,7 +371,101 @@ export class ProjectService {
         }
       }
     } catch (error) {
-      console.error('Failed to cleanup temp:', error);
+      logError('ProjectService', 'Failed to cleanup temp', { error: String(error) });
+    }
+  }
+
+  /**
+   * 스크립트 분석 결과 저장
+   */
+  saveScriptAnalysis(projectId: string, result: ScriptAnalysisResult): string {
+    const projectDir = join(this.projectsDir, projectId);
+    const scriptsDir = join(projectDir, 'scripts');
+
+    if (!existsSync(scriptsDir)) {
+      mkdirSync(scriptsDir, { recursive: true });
+    }
+
+    // 타임스탬프 기반 파일명
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const fileName = `script-${timestamp}.json`;
+    const filePath = join(scriptsDir, fileName);
+
+    writeFileSync(filePath, JSON.stringify(result, null, 2), 'utf-8');
+
+    // 최신 분석 결과도 별도 저장 (빠른 접근용)
+    const latestPath = join(scriptsDir, 'script-latest.json');
+    writeFileSync(latestPath, JSON.stringify(result, null, 2), 'utf-8');
+
+    logInfo('ProjectService', 'Script analysis saved', { filePath });
+    return `scripts/${fileName}`;
+  }
+
+  /**
+   * 최신 스크립트 분석 결과 로드
+   */
+  loadLatestScriptAnalysis(projectId: string): ScriptAnalysisResult | null {
+    try {
+      const latestPath = join(this.projectsDir, projectId, 'scripts', 'script-latest.json');
+
+      if (!existsSync(latestPath)) {
+        return null;
+      }
+
+      const data = readFileSync(latestPath, 'utf-8');
+      return JSON.parse(data) as ScriptAnalysisResult;
+    } catch (error) {
+      logError('ProjectService', 'Failed to load script analysis', { error: String(error) });
+      return null;
+    }
+  }
+
+  /**
+   * 모든 스크립트 분석 이력 목록
+   */
+  getScriptAnalysisHistory(projectId: string): { fileName: string; timestamp: string }[] {
+    try {
+      const scriptsDir = join(this.projectsDir, projectId, 'scripts');
+
+      if (!existsSync(scriptsDir)) {
+        return [];
+      }
+
+      const files = readdirSync(scriptsDir)
+        .filter(f => f.startsWith('script-') && f !== 'script-latest.json')
+        .map(fileName => {
+          const filePath = join(scriptsDir, fileName);
+          const stat = statSync(filePath);
+          return {
+            fileName,
+            timestamp: stat.mtime.toISOString()
+          };
+        })
+        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+      return files;
+    } catch (error) {
+      logError('ProjectService', 'Failed to get script history', { error: String(error) });
+      return [];
+    }
+  }
+
+  /**
+   * 특정 스크립트 분석 결과 로드
+   */
+  loadScriptAnalysis(projectId: string, fileName: string): ScriptAnalysisResult | null {
+    try {
+      const filePath = join(this.projectsDir, projectId, 'scripts', fileName);
+
+      if (!existsSync(filePath)) {
+        return null;
+      }
+
+      const data = readFileSync(filePath, 'utf-8');
+      return JSON.parse(data) as ScriptAnalysisResult;
+    } catch (error) {
+      logError('ProjectService', 'Failed to load script analysis', { error: String(error) });
+      return null;
     }
   }
 }

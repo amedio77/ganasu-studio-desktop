@@ -8,17 +8,75 @@
  */
 
 import { EventEmitter } from 'events';
+import { logInfo, logWarn, logDebug } from '../utils/logger';
 
 // ==================== 타입 정의 ====================
 
 export type TaskType = 'image' | 'audio' | 'script';
 export type TaskStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
 
-export interface QueueTask {
+// 작업별 데이터 타입
+export interface ImageTaskData {
+  prompt: string;
+  sceneId: string;
+  style?: string;
+  referenceImages?: string[];
+}
+
+export interface AudioTaskData {
+  text: string;
+  sceneId: string;
+  subtitleId: string;
+  voiceId: string;
+  stability?: number;
+  similarity?: number;
+}
+
+export interface ScriptTaskData {
+  script: string;
+  projectId?: string;
+  targetSceneCount?: number;
+  targetDuration?: number;
+}
+
+// 작업 데이터 유니온 타입
+export type TaskData = ImageTaskData | AudioTaskData | ScriptTaskData;
+
+// 작업 결과 타입
+export interface ImageTaskResult {
+  imageData: string;
+  imagePath?: string;
+}
+
+export interface AudioTaskResult {
+  audioData: ArrayBuffer;
+  audioPath?: string;
+  duration?: number;
+}
+
+export interface ScriptTaskResult {
+  scenes: Array<{
+    texts: string[];
+    visualPrompt: string;
+    motionType: string;
+    transitionType: string;
+  }>;
+  globalContext?: string;
+}
+
+export type TaskResult = ImageTaskResult | AudioTaskResult | ScriptTaskResult;
+
+// Rate Limit 상태 타입
+export interface RateLimitStatus {
+  minuteRemaining: number;
+  dailyRemaining: number;
+}
+
+export interface QueueTask<T extends TaskData = TaskData, R extends TaskResult = TaskResult> {
   id: string;
   type: TaskType;
   priority: number;
-  data: any;
+  data: T;
   status: TaskStatus;
   retries: number;
   maxRetries: number;
@@ -26,7 +84,7 @@ export interface QueueTask {
   startedAt?: Date;
   completedAt?: Date;
   error?: string;
-  result?: any;
+  result?: R;
 }
 
 export interface QueueStatus {
@@ -136,7 +194,7 @@ export class QueueService extends EventEmitter {
    */
   addTask(
     type: TaskType,
-    data: any,
+    data: TaskData,
     options?: { priority?: number; maxRetries?: number }
   ): string {
     const id = `task_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
@@ -172,7 +230,7 @@ export class QueueService extends EventEmitter {
   /**
    * 다수 작업 일괄 추가
    */
-  addBatch(tasks: Array<{ type: TaskType; data: any; priority?: number }>): string[] {
+  addBatch(tasks: Array<{ type: TaskType; data: TaskData; priority?: number }>): string[] {
     const ids: string[] = [];
 
     for (const task of tasks) {
@@ -211,15 +269,16 @@ export class QueueService extends EventEmitter {
       // 작업 실행 (실제 실행은 외부에서 처리)
       this.emit('execute-task', nextTask);
 
-    } catch (error: any) {
-      await this.handleTaskError(nextTask, error);
+    } catch (error) {
+      const errorObj = error instanceof Error ? error : new Error(String(error));
+      await this.handleTaskError(nextTask, errorObj);
     }
   }
 
   /**
    * 작업 완료 처리
    */
-  completeTask(taskId: string, result?: any): void {
+  completeTask(taskId: string, result?: TaskResult): void {
     const task = this.queue.find(t => t.id === taskId);
     if (!task) return;
 
@@ -256,7 +315,12 @@ export class QueueService extends EventEmitter {
       // 지수 백오프 대기
       const backoffTime = Math.min(1000 * Math.pow(2, task.retries), 30000);
 
-      console.log(`Task ${task.id} failed, retrying in ${backoffTime}ms (${task.retries}/${task.maxRetries})`);
+      logWarn('QueueService', 'Task failed, retrying', {
+        taskId: task.id,
+        backoffMs: backoffTime,
+        retry: task.retries,
+        maxRetries: task.maxRetries
+      });
 
       task.status = 'pending';
       this.runningTasks--;
@@ -388,7 +452,7 @@ export class QueueService extends EventEmitter {
   /**
    * Rate Limit 상태 조회
    */
-  getRateLimitStatus(): { gemini: any; elevenlabs: any } {
+  getRateLimitStatus(): { gemini: RateLimitStatus; elevenlabs: RateLimitStatus } {
     return {
       gemini: this.rateLimiters.gemini.getStatus(),
       elevenlabs: this.rateLimiters.elevenlabs.getStatus()

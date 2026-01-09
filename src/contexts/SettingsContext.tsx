@@ -94,16 +94,31 @@ type SettingsAction =
 // 유틸리티 함수
 // ============================================================
 
+// 레거시 설정 타입 (마이그레이션용)
+interface LegacySettings {
+  style_prompt?: string;
+  image_constraints?: {
+    aspect_ratio?: string;
+    max_width?: number;
+    max_height?: number;
+  } | null;
+  additional_prompt?: string;
+  target_scenes?: number;
+  voice_id?: string;
+  script_mode?: string;
+}
+
 // 깊은 병합 - DeepPartial 지원
 function deepMerge<T extends object>(target: T, ...sources: (DeepPartial<T> | Partial<T> | null | undefined)[]): T {
-  const result = { ...target };
+  const result = { ...target } as Record<string, unknown>;
 
   for (const source of sources) {
     if (!source) continue;
 
-    for (const key in source) {
-      const sourceValue = (source as any)[key];
-      const targetValue = result[key as keyof T];
+    const sourceRecord = source as Record<string, unknown>;
+    for (const key in sourceRecord) {
+      const sourceValue = sourceRecord[key];
+      const targetValue = result[key];
 
       if (sourceValue !== undefined) {
         if (
@@ -114,25 +129,25 @@ function deepMerge<T extends object>(target: T, ...sources: (DeepPartial<T> | Pa
           targetValue !== null &&
           !Array.isArray(targetValue)
         ) {
-          (result as any)[key] = deepMerge(targetValue as object, sourceValue as object);
+          result[key] = deepMerge(targetValue as object, sourceValue as object);
         } else {
-          (result as any)[key] = sourceValue;
+          result[key] = sourceValue;
         }
       }
     }
   }
 
-  return result;
+  return result as T;
 }
 
 // 경로로 값 가져오기
-function getByPath(obj: any, path: string): unknown {
+function getByPath(obj: object, path: string): unknown {
   const parts = path.split('.');
-  let current = obj;
+  let current: unknown = obj;
 
   for (const part of parts) {
     if (current === null || current === undefined) return undefined;
-    current = current[part];
+    current = (current as Record<string, unknown>)[part];
   }
 
   return current;
@@ -141,17 +156,17 @@ function getByPath(obj: any, path: string): unknown {
 // 경로로 값 설정하기
 function setByPath<T extends object>(obj: T, path: string, value: unknown): T {
   const parts = path.split('.');
-  const result = { ...obj } as any;
-  let current = result;
+  const result = { ...obj } as Record<string, unknown>;
+  let current: Record<string, unknown> = result;
 
   for (let i = 0; i < parts.length - 1; i++) {
     const part = parts[i];
-    current[part] = { ...current[part] };
-    current = current[part];
+    current[part] = { ...(current[part] as Record<string, unknown>) };
+    current = current[part] as Record<string, unknown>;
   }
 
   current[parts[parts.length - 1]] = value;
-  return result;
+  return result as T;
 }
 
 // 설정 병합
@@ -238,32 +253,32 @@ function settingsReducer(state: SettingsState, action: SettingsAction): Settings
           // 프로파일에서 해당 경로 제거 (상위 값으로 폴백)
           if (state.profile) {
             const parts = path.split('.');
-            const newProfile = { ...state.profile } as any;
-            let current = newProfile;
+            const newProfile = { ...state.profile } as Record<string, unknown>;
+            let current: Record<string, unknown> = newProfile;
             for (let i = 0; i < parts.length - 1; i++) {
               if (current[parts[i]]) {
-                current[parts[i]] = { ...current[parts[i]] };
-                current = current[parts[i]];
+                current[parts[i]] = { ...(current[parts[i]] as Record<string, unknown>) };
+                current = current[parts[i]] as Record<string, unknown>;
               }
             }
             delete current[parts[parts.length - 1]];
-            newState.profile = newProfile;
+            newState.profile = newProfile as Partial<UnifiedSettings>;
           }
           break;
         case 'project':
           // 프로젝트에서 해당 경로 제거
           if (state.project) {
             const parts = path.split('.');
-            const newProject = { ...state.project } as any;
-            let current = newProject;
+            const newProject = { ...state.project } as Record<string, unknown>;
+            let current: Record<string, unknown> = newProject;
             for (let i = 0; i < parts.length - 1; i++) {
               if (current[parts[i]]) {
-                current[parts[i]] = { ...current[parts[i]] };
-                current = current[parts[i]];
+                current[parts[i]] = { ...(current[parts[i]] as Record<string, unknown>) };
+                current = current[parts[i]] as Record<string, unknown>;
               }
             }
             delete current[parts[parts.length - 1]];
-            newState.project = newProject;
+            newState.project = newProject as Partial<UnifiedSettings>;
           }
           break;
       }
@@ -460,7 +475,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         }
 
         // 저장된 설정 로드
-        const savedSettings = await window.electronAPI.storeGet<any>('unified_settings', null);
+        const savedSettings = await window.electronAPI.storeGet<UnifiedSettings | null>('unified_settings', null);
         const savedProfiles = await window.electronAPI.storeGet<SettingsProfile[]>('settings_profiles', []);
 
         let globalSettings: UnifiedSettings;
@@ -501,14 +516,14 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
   }, []);
 
   // 기존 설정 로드 (마이그레이션용)
-  const loadLegacySettings = async (): Promise<any | null> => {
+  const loadLegacySettings = async (): Promise<LegacySettings | null> => {
     if (!window.electronAPI) return null;
 
     try {
       const [stylePrompt, constraints, additionalPrompt, targetScenes, voiceId, scriptMode] =
         await Promise.all([
           window.electronAPI.storeGet<string>('style_prompt', ''),
-          window.electronAPI.storeGet<any>('image_constraints', null),
+          window.electronAPI.storeGet<LegacySettings['image_constraints']>('image_constraints', null),
           window.electronAPI.storeGet<string>('additional_prompt', ''),
           window.electronAPI.storeGet<number>('target_scenes', 0),
           window.electronAPI.storeGet<string>('elevenLabsVoiceId', ''),
@@ -811,11 +826,11 @@ export function useSettingsValue<T>(path: string): T {
 
   return useMemo(() => {
     const parts = path.split('.');
-    let value: any = settings;
+    let value: unknown = settings;
 
     for (const part of parts) {
       if (value === null || value === undefined) return undefined as T;
-      value = value[part];
+      value = (value as Record<string, unknown>)[part];
     }
 
     return value as T;
