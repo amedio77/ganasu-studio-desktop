@@ -24,7 +24,7 @@ import {
   ScriptAnalysisResult
 } from './types';
 import { SettingsPanel } from './components/settings';
-import { useImageGenerationSettings } from './contexts/SettingsContext';
+import { useImageGenerationSettings, useContentTypeSettings, useVideoOutputSettings } from './contexts/SettingsContext';
 import { buildImagePromptWithSettings, buildImagePromptLegacy } from './utils/promptBuilder';
 import {
   debugImageGenerationState,
@@ -42,6 +42,8 @@ import {
 import { GuideModal } from './components/GuideModal';
 import { SceneEditor } from './components/SceneEditor';
 import { ProjectManager, ProjectSummary } from './components/ProjectManager';
+import StepRegeneration from './components/StepRegeneration';
+import { StyleImportModal } from './components/StyleImportModal';
 
 // 스크립트 분석 결과 씬 타입
 type AnalysisScene = NonNullable<ScriptAnalysisResult['scenes']>[number];
@@ -52,6 +54,7 @@ interface Project {
   name: string;
   createdAt: string;
   updatedAt: string;
+  script?: string; // 원본 대본
   settings: {
     style: string;
     voice: string;
@@ -61,6 +64,14 @@ interface Project {
   };
   scenes: Scene[];
 }
+
+// ===== 병렬 처리 상수 (속도 최적화) =====
+const CONCURRENT_IMAGES = 4;  // Gemini Pro: 4개 동시 (RPM 한도 기준)
+const CONCURRENT_TTS = 5;     // ElevenLabs Starter+: 5개 동시
+const TTS_DELAY_MS = 200;     // 최소화된 간격 (Rate Limit 보호)
+
+// ===== 유틸리티 함수 =====
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 // ===== 메인 앱 컴포넌트 =====
 
@@ -99,6 +110,8 @@ export default function App() {
 
   // === 새로운 이미지 생성 설정 (SettingsContext) ===
   const { imageGeneration } = useImageGenerationSettings();
+  const { contentType } = useContentTypeSettings();
+  const { videoOutput } = useVideoOutputSettings();
 
   // === 제작 설정 ===
   const [targetSceneCount, setTargetSceneCount] = useState(0);
@@ -121,6 +134,7 @@ export default function App() {
   // === 설정/가이드 모달 ===
   const [showSettings, setShowSettings] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [showStyleImportModal, setShowStyleImportModal] = useState(false);
 
   // === 새 레이아웃 상태 ===
   const [activePanel, setActivePanel] = useState<PanelType>('script');
@@ -415,7 +429,8 @@ export default function App() {
       // 🔍 디버그: API 호출 파라미터
       const apiOptions = {
         style: stylePrompt,
-        referenceImages: referenceImages.length > 0 ? referenceImages : undefined
+        referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
+        aspectRatio: contentType.aspectRatio !== 'custom' ? contentType.aspectRatio : '16:9'
       };
       debugGenerateImageCall(fullPrompt, apiOptions);
 
@@ -446,7 +461,7 @@ export default function App() {
     }
   };
 
-  // === 전체 이미지 생성 (일괄 처리) ===
+  // === 전체 이미지 생성 (병렬 처리) ===
   const generateAllImages = async () => {
     // 선택된 씬 중 이미지가 없는 것들
     const pendingScenes = scenes.filter(s =>
@@ -457,73 +472,89 @@ export default function App() {
 
     setIsProcessing(true);
     cancelRef.current = false;
-    setProductionProgress({
-      current: 0,
-      total: pendingScenes.length,
-      stage: '이미지 생성 중...'
-    });
 
+    const totalBatches = Math.ceil(pendingScenes.length / CONCURRENT_IMAGES);
     let completed = 0;
     let failed = 0;
 
-    for (const scene of pendingScenes) {
+    setProductionProgress({
+      current: 0,
+      total: pendingScenes.length,
+      stage: `이미지 생성 중... (배치 1/${totalBatches}, ${CONCURRENT_IMAGES}개 동시)`
+    });
+
+    // Chunk 단위 병렬 처리
+    for (let i = 0; i < pendingScenes.length; i += CONCURRENT_IMAGES) {
       // 취소 체크
       if (cancelRef.current) break;
 
-      // 상태 업데이트: generating
+      const chunk = pendingScenes.slice(i, i + CONCURRENT_IMAGES);
+      const batchNum = Math.floor(i / CONCURRENT_IMAGES) + 1;
+
+      // 진행률 업데이트 (배치 시작)
+      setProductionProgress({
+        current: completed + failed,
+        total: pendingScenes.length,
+        stage: `이미지 생성 중... (배치 ${batchNum}/${totalBatches}, ${chunk.length}개 동시)`
+      });
+
+      // 청크 내 모든 씬 상태를 generating으로 변경
       setScenes(prev => prev.map(s =>
-        s.id === scene.id ? { ...s, status: 'generating' } : s
+        chunk.find(c => c.id === s.id) ? { ...s, status: 'generating' } : s
       ));
 
-      try {
-        // 새로운 통합 프롬프트 빌더 사용
-        const { prompt: fullPrompt, images: referenceImages } = buildPromptForScene(scene.visualPrompt);
-        const result = await window.electronAPI.generateImage(fullPrompt, {
-          style: stylePrompt,
-          referenceImages: referenceImages.length > 0 ? referenceImages : undefined
-        });
+      // 청크 내 병렬 처리 (Promise.allSettled 사용)
+      const results = await Promise.allSettled(
+        chunk.map(async (scene) => {
+          const { prompt: fullPrompt, images: referenceImages } = buildPromptForScene(scene.visualPrompt);
+          const result = await window.electronAPI.generateImage(fullPrompt, {
+            style: stylePrompt,
+            referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
+            aspectRatio: contentType.aspectRatio !== 'custom' ? contentType.aspectRatio : '16:9'
+          });
+          return { sceneId: scene.id, result };
+        })
+      );
 
-        // 취소 체크 (API 호출 후)
-        if (cancelRef.current) {
-          // 현재 생성 중인 씬 상태를 pending으로 롤백
-          setScenes(prev => prev.map(s =>
-            s.id === scene.id && s.status === 'generating' ? { ...s, status: 'pending' } : s
-          ));
-          break;
-        }
+      // 취소 체크 (배치 완료 후)
+      if (cancelRef.current) {
+        // 현재 배치 씬들 상태를 pending으로 롤백
+        setScenes(prev => prev.map(s =>
+          chunk.find(c => c.id === s.id) && s.status === 'generating'
+            ? { ...s, status: 'pending' } : s
+        ));
+        break;
+      }
 
-        if (result.success && result.imageData) {
-          setScenes(prev => prev.map(s =>
-            s.id === scene.id ? {
-              ...s,
-              status: 'completed',
-              imageUrl: result.imageData
-            } : s
-          ));
-          completed++;
+      // 결과 처리 (개별 실패해도 계속 진행)
+      results.forEach((settledResult, idx) => {
+        const sceneId = chunk[idx].id;
+
+        if (settledResult.status === 'fulfilled') {
+          const { result } = settledResult.value;
+          if (result.success && result.imageData) {
+            setScenes(prev => prev.map(s =>
+              s.id === sceneId ? { ...s, status: 'completed', imageUrl: result.imageData } : s
+            ));
+            completed++;
+          } else {
+            logError('App', 'Image generation failed', { sceneId, error: result.error });
+            setScenes(prev => prev.map(s =>
+              s.id === sceneId ? { ...s, status: 'error' } : s
+            ));
+            failed++;
+          }
         } else {
-          logError('App', 'Image generation failed', { sceneId: scene.id, error: result.error });
+          logError('App', 'Image generation error', {
+            sceneId,
+            error: settledResult.reason instanceof Error ? settledResult.reason.message : String(settledResult.reason)
+          });
           setScenes(prev => prev.map(s =>
-            s.id === scene.id ? { ...s, status: 'error' } : s
+            s.id === sceneId ? { ...s, status: 'error' } : s
           ));
           failed++;
         }
-      } catch (error) {
-        logError('App', 'Image generation error', { sceneId: scene.id, error: error instanceof Error ? error.message : String(error) });
-        setScenes(prev => prev.map(s =>
-          s.id === scene.id ? { ...s, status: 'error' } : s
-        ));
-        failed++;
-      }
-
-      // 진행률 업데이트
-      if (!cancelRef.current) {
-        setProductionProgress({
-          current: completed + failed,
-          total: pendingScenes.length,
-          stage: `이미지 생성 중... (${completed + failed}/${pendingScenes.length})`
-        });
-      }
+      });
     }
 
     // 완료
@@ -581,7 +612,7 @@ export default function App() {
     return `data:${mimeType};base64,${btoa(binary)}`;
   };
 
-  // === 전체 TTS 생성 (일괄 처리) ===
+  // === 전체 TTS 생성 (병렬 처리) ===
   const generateAllTTS = async () => {
     if (!elApiKey || !voiceId) return;
 
@@ -606,60 +637,78 @@ export default function App() {
 
     setIsProcessing(true);
     cancelRef.current = false;
-    setProductionProgress({
-      current: 0,
-      total: subtitlesToProcess.length,
-      stage: 'TTS 생성 중...'
-    });
 
+    const totalBatches = Math.ceil(subtitlesToProcess.length / CONCURRENT_TTS);
     let completed = 0;
     let failed = 0;
 
-    for (const item of subtitlesToProcess) {
+    setProductionProgress({
+      current: 0,
+      total: subtitlesToProcess.length,
+      stage: `TTS 생성 중... (배치 1/${totalBatches}, ${CONCURRENT_TTS}개 동시)`
+    });
+
+    // Chunk 단위 병렬 처리 (간격 적용)
+    for (let i = 0; i < subtitlesToProcess.length; i += CONCURRENT_TTS) {
       // 취소 체크
       if (cancelRef.current) break;
 
-      try {
-        const result = await window.electronAPI.generateTTS(item.text, voiceId);
+      const chunk = subtitlesToProcess.slice(i, i + CONCURRENT_TTS);
+      const batchNum = Math.floor(i / CONCURRENT_TTS) + 1;
 
-        // 취소 체크 (API 호출 후)
-        if (cancelRef.current) break;
+      // 진행률 업데이트 (배치 시작)
+      setProductionProgress({
+        current: completed + failed,
+        total: subtitlesToProcess.length,
+        stage: `TTS 생성 중... (배치 ${batchNum}/${totalBatches}, ${chunk.length}개 동시)`
+      });
 
-        if (result.success && result.audioData) {
-          const audioUrl = arrayBufferToDataUrl(result.audioData);
-          const duration = result.duration || 0;
+      // 청크 내 병렬 처리 (간격 적용으로 Rate Limit 보호)
+      const results = await Promise.allSettled(
+        chunk.map((item, idx) =>
+          delay(idx * TTS_DELAY_MS).then(async () => {
+            const result = await window.electronAPI.generateTTS(item.text, voiceId);
+            return { item, result };
+          })
+        )
+      );
 
-          // 해당 자막 업데이트
-          setScenes(prev => prev.map(scene => {
-            if (scene.id === item.sceneId) {
-              const newSubtitles = [...scene.subtitles];
-              newSubtitles[item.subtitleIndex] = {
-                ...newSubtitles[item.subtitleIndex],
-                audioUrl,
-                duration
-              };
-              return { ...scene, subtitles: newSubtitles };
-            }
-            return scene;
-          }));
-          completed++;
+      // 취소 체크 (배치 완료 후)
+      if (cancelRef.current) break;
+
+      // 결과 처리 (개별 실패해도 계속 진행)
+      results.forEach((settledResult) => {
+        if (settledResult.status === 'fulfilled') {
+          const { item, result } = settledResult.value;
+          if (result.success && result.audioData) {
+            const audioUrl = arrayBufferToDataUrl(result.audioData);
+            const duration = result.duration || 0;
+
+            // 해당 자막 업데이트
+            setScenes(prev => prev.map(scene => {
+              if (scene.id === item.sceneId) {
+                const newSubtitles = [...scene.subtitles];
+                newSubtitles[item.subtitleIndex] = {
+                  ...newSubtitles[item.subtitleIndex],
+                  audioUrl,
+                  duration
+                };
+                return { ...scene, subtitles: newSubtitles };
+              }
+              return scene;
+            }));
+            completed++;
+          } else {
+            logError('App', 'TTS generation failed', { text: item.text.substring(0, 30), error: result.error });
+            failed++;
+          }
         } else {
-          logError('App', 'TTS generation failed', { text: item.text.substring(0, 30), error: result.error });
+          logError('App', 'TTS generation error', {
+            error: settledResult.reason instanceof Error ? settledResult.reason.message : String(settledResult.reason)
+          });
           failed++;
         }
-      } catch (error) {
-        logError('App', 'TTS generation error', { text: item.text.substring(0, 30), error: error instanceof Error ? error.message : String(error) });
-        failed++;
-      }
-
-      // 진행률 업데이트
-      if (!cancelRef.current) {
-        setProductionProgress({
-          current: completed + failed,
-          total: subtitlesToProcess.length,
-          stage: `TTS 생성 중... (${completed + failed}/${subtitlesToProcess.length})`
-        });
-      }
+      });
     }
 
     // 완료
@@ -765,10 +814,12 @@ export default function App() {
       // 선택된 씬 중 이미지가 있는 것만 필터링
       const selectedScenes = scenes.filter(s => s.selected && s.imageUrl);
 
-      // 씬 데이터 준비
+      // 씬 데이터 준비 (motionType, transitionType 포함)
       const sceneData = selectedScenes.map(scene => ({
         id: scene.id,
         imageData: scene.imageUrl!,
+        motionType: scene.motionType || 'zoomIn',
+        transitionType: scene.transitionType || 'fade',
         subtitles: scene.subtitles.map(sub => ({
           text: sub.text,
           audioData: sub.audioUrl,
@@ -776,15 +827,56 @@ export default function App() {
         }))
       }));
 
-      // 인코딩 요청
-      const encodeResult = await window.electronAPI.encodeVideoDirect({
-        scenes: sceneData,
+      // Python/MoviePy 환경 확인 (필수)
+      const pythonStatus = await window.electronAPI.checkPython();
+
+      if (!pythonStatus.pythonAvailable) {
+        throw new Error('Python이 설치되어 있지 않습니다. Python 3.x를 설치해주세요.');
+      }
+      if (!pythonStatus.moviepyInstalled) {
+        throw new Error('MoviePy가 설치되어 있지 않습니다. "pip install moviepy" 명령으로 설치해주세요.');
+      }
+
+      logInfo('App', 'MoviePy encoding started', {
+        pythonVersion: pythonStatus.pythonVersion
+      });
+
+      setProductionProgress({
+        current: 0,
+        total: 100,
+        stage: 'MoviePy 인코딩 중...'
+      });
+
+      // MoviePy용 데이터 변환 (각 자막에 오디오 포함)
+      const moviePyScenes = sceneData.map(scene => {
+        // 빈 자막 필터링 먼저 수행
+        const validSubtitles = scene.subtitles
+          .filter(sub => sub.text?.trim())
+          .map(sub => ({
+            text: sub.text,
+            duration: sub.duration || 3,
+            audioData: sub.audioData
+          }));
+
+        return {
+          id: scene.id,
+          imageData: scene.imageData,
+          motionType: scene.motionType,
+          // 필터링된 자막으로 duration 계산 (빈 자막 제외)
+          duration: validSubtitles.reduce((sum, sub) => sum + sub.duration, 0) || 5,
+          subtitles: validSubtitles
+        };
+      });
+
+      const encodeResult = await window.electronAPI.encodeVideoMoviePy({
+        scenes: moviePyScenes,
         outputPath: result.filePath,
-        enableSubtitle,
-        resolution: { width: 1920, height: 1080 },
-        fps: 30,
-        bitrate: '8000k',
-        codec: 'h264'
+        resolution: {
+          width: videoOutput.resolution.width,
+          height: videoOutput.resolution.height
+        },
+        fps: videoOutput.encoding.fps,
+        gpuAcceleration: videoOutput.encoding.gpuAcceleration
       });
 
       if (encodeResult.success) {
@@ -838,6 +930,11 @@ export default function App() {
     }));
   };
 
+  // 씬 카드에서 자막 텍스트 변경 핸들러
+  const handleSubtitleChange = (sceneId: string, subtitleIndex: number, text: string) => {
+    updateSubtitle(sceneId, subtitleIndex, { text });
+  };
+
   // === 단일 TTS 생성/재생성 ===
   const regenerateSingleTTS = async (sceneId: string, subtitleIndex: number) => {
     if (!elApiKey || !voiceId) return;
@@ -873,6 +970,104 @@ export default function App() {
     } catch (error) {
       logError('App', 'Single TTS generation error', { error: error instanceof Error ? error.message : String(error) });
     }
+  };
+
+  // === 실패한 이미지 재시도 ===
+  const retryFailedImages = async () => {
+    const failedScenes = scenes.filter(s => s.selected && s.status === 'error');
+    if (failedScenes.length === 0) return;
+
+    setIsProcessing(true);
+    cancelRef.current = false;
+
+    for (const scene of failedScenes) {
+      if (cancelRef.current) break;
+      await generateSceneImage(scene.id);
+    }
+
+    setIsProcessing(false);
+  };
+
+  // === 실패한 TTS 재시도 ===
+  const retryFailedTTS = async () => {
+    if (!elApiKey || !voiceId) return;
+
+    const subtitlesToRetry: { sceneId: string; subtitleIndex: number; text: string }[] = [];
+
+    scenes.forEach(scene => {
+      if (!scene.selected || !scene.imageUrl) return;
+      scene.subtitles.forEach((sub, idx) => {
+        if (!sub.audioUrl && sub.text.trim()) {
+          subtitlesToRetry.push({
+            sceneId: scene.id,
+            subtitleIndex: idx,
+            text: sub.text
+          });
+        }
+      });
+    });
+
+    if (subtitlesToRetry.length === 0) return;
+
+    setIsProcessing(true);
+    cancelRef.current = false;
+
+    for (const item of subtitlesToRetry) {
+      if (cancelRef.current) break;
+      await regenerateSingleTTS(item.sceneId, item.subtitleIndex);
+      await delay(TTS_DELAY_MS);
+    }
+
+    setIsProcessing(false);
+  };
+
+  // === 선택된 이미지 재생성 ===
+  const regenerateSelectedImages = async () => {
+    const selectedScenes = scenes.filter(s => s.selected);
+    if (selectedScenes.length === 0) return;
+
+    setIsProcessing(true);
+    cancelRef.current = false;
+
+    for (const scene of selectedScenes) {
+      if (cancelRef.current) break;
+      await generateSceneImage(scene.id);
+    }
+
+    setIsProcessing(false);
+  };
+
+  // === 선택된 TTS 재생성 ===
+  const regenerateSelectedTTS = async () => {
+    if (!elApiKey || !voiceId) return;
+
+    const subtitlesToRegenerate: { sceneId: string; subtitleIndex: number; text: string }[] = [];
+
+    scenes.forEach(scene => {
+      if (!scene.selected) return;
+      scene.subtitles.forEach((sub, idx) => {
+        if (sub.text.trim()) {
+          subtitlesToRegenerate.push({
+            sceneId: scene.id,
+            subtitleIndex: idx,
+            text: sub.text
+          });
+        }
+      });
+    });
+
+    if (subtitlesToRegenerate.length === 0) return;
+
+    setIsProcessing(true);
+    cancelRef.current = false;
+
+    for (const item of subtitlesToRegenerate) {
+      if (cancelRef.current) break;
+      await regenerateSingleTTS(item.sceneId, item.subtitleIndex);
+      await delay(TTS_DELAY_MS);
+    }
+
+    setIsProcessing(false);
   };
 
   // === 씬 삭제 ===
@@ -924,6 +1119,7 @@ export default function App() {
         name: projectName,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
+        script, // 원본 대본 저장
         settings: {
           style: stylePrompt,
           voice: voiceId,
@@ -967,9 +1163,12 @@ export default function App() {
 
       setCurrentProjectId(project.id);
       setProjectName(project.name);
+      setScript(project.script || ''); // 원본 대본 복원
       setScenes(project.scenes || []);
       setStylePrompt(project.settings.style);
-      setVoiceId(project.settings.voice);
+      // voiceId 유효성 검사 - 15자 이상 영숫자가 아니면 기본값 사용
+      const isValidVoiceId = /^[a-zA-Z0-9]{15,}$/.test(project.settings.voice);
+      setVoiceId(isValidVoiceId ? project.settings.voice : 'uyVNoMrnUku1dZyVEXwD');
       setSubtitlesPerScene(project.settings.subtitlesPerScene);
       setShowProjectManager(false);
       setHasUnsavedChanges(false);
@@ -1034,6 +1233,7 @@ export default function App() {
             name: projectName,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
+            script, // 원본 대본 저장
             settings: {
               style: stylePrompt,
               voice: voiceId,
@@ -1060,7 +1260,7 @@ export default function App() {
 
       return () => clearTimeout(autoSaveTimer);
     }
-  }, [scenes, currentProjectId, projectName, stylePrompt, voiceId, subtitlesPerScene]);
+  }, [scenes, script, currentProjectId, projectName, stylePrompt, voiceId, subtitlesPerScene]);
 
   // === 선택된 씬 가져오기 ===
   const selectedScene = scenes.find(s => s.id === selectedSceneId);
@@ -1177,6 +1377,7 @@ export default function App() {
             imageConstraints={imageConstraints}
             onConstraintToggle={toggleConstraint}
             onClose={() => setActivePanel(null)}
+            onOpenJsonImport={() => setShowStyleImportModal(true)}
           />
         )}
 
@@ -1271,18 +1472,15 @@ export default function App() {
                       )}
                     </div>
 
-                    {/* 자막 미리보기 + TTS 상태 */}
-                    <div className="scene-subtitle">
-                      <span className="subtitle-text">
-                        {scene.subtitles[0]?.text.substring(0, 50)}
-                        {(scene.subtitles[0]?.text.length || 0) > 50 ? '...' : ''}
-                      </span>
+                    {/* 간단한 상태 표시 (자막 상세는 클릭 시 SceneEditor에서) */}
+                    <div className="scene-status-bar">
+                      <span className="status-item">자막 {scene.subtitles.length}</span>
                       {enableAudio && scene.imageUrl && (
-                        <span className={`tts-status ${
+                        <span className={`status-item tts ${
                           scene.subtitles.every(s => s.audioUrl) ? 'complete' :
-                          scene.subtitles.some(s => s.audioUrl) ? 'partial' : 'pending'
+                          scene.subtitles.some(s => s.audioUrl) ? 'partial' : ''
                         }`}>
-                          <Volume2 size={12} />
+                          <Volume2 size={10} />
                           {scene.subtitles.filter(s => s.audioUrl).length}/{scene.subtitles.length}
                         </span>
                       )}
@@ -1293,6 +1491,20 @@ export default function App() {
             </>
           )}
           </div>
+
+          {/* Step Regeneration Panel */}
+          {scenes.length > 0 && (
+            <StepRegeneration
+              scenes={scenes}
+              isProcessing={isProcessing}
+              onRetryFailedImages={retryFailedImages}
+              onRetryFailedTTS={retryFailedTTS}
+              onRegenerateAllImages={generateAllImages}
+              onRegenerateAllTTS={generateAllTTS}
+              onRegenerateSelectedImages={regenerateSelectedImages}
+              onRegenerateSelectedTTS={regenerateSelectedTTS}
+            />
+          )}
 
           {/* Action Bar */}
           <ActionBar
@@ -1337,6 +1549,14 @@ export default function App() {
 
       {/* === 가이드 모달 === */}
       {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
+
+      {/* === JSON 스타일 가져오기 모달 === */}
+      <StyleImportModal
+        isOpen={showStyleImportModal}
+        onClose={() => setShowStyleImportModal(false)}
+        onApply={(newStylePrompt) => setStylePrompt(newStylePrompt)}
+        currentStylePrompt={stylePrompt}
+      />
     </div>
   );
 }

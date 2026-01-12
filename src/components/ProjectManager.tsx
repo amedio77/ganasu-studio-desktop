@@ -5,7 +5,7 @@
  */
 
 import { useState } from 'react';
-import { Plus, Clock, FileVideo, Trash2, Layers } from 'lucide-react';
+import { Plus, Clock, FileVideo, Trash2, Layers, Loader2 } from 'lucide-react';
 
 export interface ProjectSummary {
   id: string;
@@ -18,7 +18,7 @@ export interface ProjectSummary {
 export interface ProjectManagerProps {
   recentProjects: ProjectSummary[];
   onCreateProject: (name: string) => void;
-  onLoadProject: (projectId: string) => void;
+  onLoadProject: (projectId: string) => Promise<void>;
   onDeleteProject: (projectId: string) => void;
 }
 
@@ -30,12 +30,23 @@ export const ProjectManager: React.FC<ProjectManagerProps> = ({
 }) => {
   const [newProjectName, setNewProjectName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [loadingProjectId, setLoadingProjectId] = useState<string | null>(null);
 
   const handleCreate = () => {
     const name = newProjectName.trim() || `프로젝트 ${new Date().toLocaleDateString('ko-KR')}`;
     onCreateProject(name);
     setNewProjectName('');
     setIsCreating(false);
+  };
+
+  const handleLoadProject = async (projectId: string) => {
+    if (loadingProjectId) return; // 이미 로딩 중이면 무시
+    setLoadingProjectId(projectId);
+    try {
+      await onLoadProject(projectId);
+    } finally {
+      setLoadingProjectId(null);
+    }
   };
 
   const formatDate = (dateStr: string) => {
@@ -104,38 +115,52 @@ export const ProjectManager: React.FC<ProjectManagerProps> = ({
             </div>
           ) : (
             <div className="pm-project-list">
-              {recentProjects.map((project, index) => (
-                <div
-                  key={project.id}
-                  className={`pm-project-card animate-fadeInUp stagger-${Math.min(index + 1, 6)}`}
-                  onClick={() => onLoadProject(project.id)}
-                >
-                  <div className="pm-project-thumbnail">
-                    {project.thumbnailPath ? (
-                      <img src={project.thumbnailPath} alt={project.name} />
-                    ) : (
-                      <FileVideo size={16} />
-                    )}
-                  </div>
-                  <div className="pm-project-info">
-                    <h3>{project.name}</h3>
-                    <p>
-                      <span>{project.sceneCount}개 씬</span>
-                      <span className="dot">•</span>
-                      <span>{formatDate(project.updatedAt)}</span>
-                    </p>
-                  </div>
-                  <button
-                    className="pm-project-delete"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteProject(project.id);
-                    }}
+              {recentProjects.map((project, index) => {
+                const isLoading = loadingProjectId === project.id;
+                return (
+                  <div
+                    key={project.id}
+                    className={`pm-project-card animate-fadeInUp stagger-${Math.min(index + 1, 6)} ${isLoading ? 'loading' : ''}`}
+                    onClick={() => handleLoadProject(project.id)}
                   >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))}
+                    {/* 로딩 오버레이 */}
+                    {isLoading && (
+                      <div className="pm-loading-overlay">
+                        <div className="pm-loading-bar"></div>
+                        <div className="pm-loading-content">
+                          <Loader2 size={20} className="spin" />
+                          <span>프로젝트 불러오는 중...</span>
+                        </div>
+                      </div>
+                    )}
+                    <div className="pm-project-thumbnail">
+                      {project.thumbnailPath ? (
+                        <img src={project.thumbnailPath} alt={project.name} />
+                      ) : (
+                        <FileVideo size={16} />
+                      )}
+                    </div>
+                    <div className="pm-project-info">
+                      <h3>{project.name}</h3>
+                      <p>
+                        <span>{project.sceneCount}개 씬</span>
+                        <span className="dot">•</span>
+                        <span>{formatDate(project.updatedAt)}</span>
+                      </p>
+                    </div>
+                    <button
+                      className="pm-project-delete"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!isLoading) onDeleteProject(project.id);
+                      }}
+                      disabled={isLoading}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

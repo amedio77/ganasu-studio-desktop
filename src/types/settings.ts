@@ -139,7 +139,6 @@ export interface ReferenceImage {
   imageData: string; // base64
   thumbnail?: string; // 압축된 썸네일
   description?: string; // AI가 참조할 설명
-  strength: number; // 0-1, 참조 강도
   enabled: boolean; // 선택/활성화 상태
   createdAt: string;
   usedInScenes?: string[]; // 사용된 씬 ID들
@@ -150,15 +149,13 @@ export interface ReferenceImagePool {
   backgrounds: ReferenceImage[];
   styles: ReferenceImage[];
   objects: ReferenceImage[];
-  globalStrength: number; // 전역 참조 강도
 }
 
 export const DEFAULT_REFERENCE_POOL: ReferenceImagePool = {
   characters: [],
   backgrounds: [],
   styles: [],
-  objects: [],
-  globalStrength: 0.7
+  objects: []
 };
 
 // ============================================================
@@ -339,173 +336,31 @@ export const DEFAULT_IMAGE_GENERATION: ImageGenerationSettings = {
   }
 };
 
-// ============================================================
-// 대본 분석 설정
-// ============================================================
-
-export type AnalysisMode = 'auto' | 'guided' | 'manual';
-export type SceneDetectionMethod = 'ai' | 'paragraph' | 'sentence' | 'time';
-export type VisualPromptStyle = 'descriptive' | 'cinematic' | 'minimal' | 'custom';
-
-export interface ScriptAnalysisSettings {
-  mode: AnalysisMode;
-
-  sceneSettings: {
-    targetCount: number; // 0 = 자동
-    minSubtitles: number;
-    maxSubtitles: number;
-    durationRange: [number, number]; // 초
-  };
-
-  sceneDetection: {
-    method: SceneDetectionMethod;
-    minLength?: number;
-    maxLength?: number;
-  };
-
-  textHandling: {
-    preserveOriginal: boolean;
-    allowRewriting: boolean;
-    targetLengthRatio: number; // 1.0 = 동일
-  };
-
-  visualPrompt: {
-    style: VisualPromptStyle;
-    customTemplate?: string;
-    includeEmotions: boolean;
-    includeLighting: boolean;
-    includeCamera: boolean;
-  };
-
-  characterExtraction: {
-    enabled: boolean;
-    maxCharacters: number;
-    includeDescriptions: boolean;
-    consistencyMode: 'strict' | 'flexible';
-  };
-
-  effectAssignment: {
-    autoMotion: boolean;
-    autoTransition: boolean;
-    preferredMotions: MotionType[];
-    preferredTransitions: TransitionType[];
-  };
-
-  advanced: {
-    customSystemPrompt?: string;
-    customOutputSchema?: object;
-    temperature: number;
-    maxTokens: number;
-    enableDebugMode: boolean;
-  };
-}
-
-export const DEFAULT_SCRIPT_ANALYSIS: ScriptAnalysisSettings = {
-  mode: 'auto',
-  sceneSettings: {
-    targetCount: 0, // 자동
-    minSubtitles: 3,
-    maxSubtitles: 8,
-    durationRange: [3, 10]
-  },
-  sceneDetection: {
-    method: 'ai'
-  },
-  textHandling: {
-    preserveOriginal: true,
-    allowRewriting: false,
-    targetLengthRatio: 1.0
-  },
-  visualPrompt: {
-    style: 'cinematic',
-    includeEmotions: true,
-    includeLighting: true,
-    includeCamera: true
-  },
-  characterExtraction: {
-    enabled: true,
-    maxCharacters: 5,
-    includeDescriptions: true,
-    consistencyMode: 'flexible'
-  },
-  effectAssignment: {
-    autoMotion: true,
-    autoTransition: true,
-    preferredMotions: [],
-    preferredTransitions: []
-  },
-  advanced: {
-    temperature: 0.7,
-    maxTokens: 4096,
-    enableDebugMode: false
-  }
-};
 
 // ============================================================
-// 오디오 설정
+// 오디오 설정 (TTS만 사용)
 // ============================================================
-
-export type TTSProvider = 'elevenlabs' | 'google' | 'azure';
 
 export interface AudioSettings {
   tts: {
-    provider: TTSProvider;
     voiceId: string;
     modelId: string;
-    stability: number; // 0-1
-    similarity: number; // 0-1
-    speed: number; // 0.5-2.0
-  };
-
-  processing: {
-    normalizeVolume: boolean;
-    targetLoudness: number; // LUFS, e.g., -14
-    removeSilence: boolean;
-    silenceThreshold: number; // dB
-    addPadding: number; // ms
-  };
-
-  mixing: {
-    bgMusicEnabled: boolean;
-    bgMusicVolume: number; // 0-1
-    bgMusicPath?: string;
-    ducking: boolean;
-    duckingAmount: number; // dB
   };
 }
 
 export const DEFAULT_AUDIO: AudioSettings = {
   tts: {
-    provider: 'elevenlabs',
     voiceId: 'uyVNoMrnUku1dZyVEXwD',
-    modelId: 'eleven_multilingual_v2',
-    stability: 0.5,
-    similarity: 0.75,
-    speed: 1.0
-  },
-  processing: {
-    normalizeVolume: true,
-    targetLoudness: -14,
-    removeSilence: false,
-    silenceThreshold: -40,
-    addPadding: 200
-  },
-  mixing: {
-    bgMusicEnabled: false,
-    bgMusicVolume: 0.2,
-    ducking: true,
-    duckingAmount: -12
+    modelId: 'eleven_multilingual_v2'
   }
 };
 
 // ============================================================
-// 비디오 출력 설정
+// 비디오 출력 설정 (실제 사용되는 것만)
 // ============================================================
 
 export type ResolutionPreset = '720p' | '1080p' | '1440p' | '4k' | 'custom';
-export type VideoCodec = 'h264' | 'h265' | 'vp9' | 'av1';
-export type EncodingPreset = 'ultrafast' | 'fast' | 'medium' | 'slow' | 'veryslow';
-export type SubtitleAnimation = 'none' | 'fade' | 'slide' | 'typewriter';
+export type GpuAcceleration = 'auto' | 'gpu' | 'cpu';
 
 export interface VideoOutputSettings {
   resolution: {
@@ -515,32 +370,8 @@ export interface VideoOutputSettings {
   };
 
   encoding: {
-    codec: VideoCodec;
     fps: 24 | 30 | 60;
-    bitrate: string;
-    crf: number; // 품질 (0-51, 낮을수록 좋음)
-    preset: EncodingPreset;
-  };
-
-  subtitle: {
-    enabled: boolean;
-    burnIn: boolean;
-    font: string;
-    fontSize: number;
-    fontColor: string;
-    outlineColor: string;
-    outlineWidth: number;
-    position: 'top' | 'center' | 'bottom';
-    marginBottom: number;
-    animation: SubtitleAnimation;
-    backgroundColor?: string;
-    backgroundOpacity?: number;
-  };
-
-  effects: {
-    fadeIn: number; // 초
-    fadeOut: number; // 초
-    colorGrading?: string; // LUT 파일 경로
+    gpuAcceleration: GpuAcceleration;
   };
 }
 
@@ -551,27 +382,8 @@ export const DEFAULT_VIDEO_OUTPUT: VideoOutputSettings = {
     height: 1080
   },
   encoding: {
-    codec: 'h264',
     fps: 30,
-    bitrate: '8000k',
-    crf: 23,
-    preset: 'medium'
-  },
-  subtitle: {
-    enabled: true,
-    burnIn: true,
-    font: 'Arial',
-    fontSize: 48,
-    fontColor: '#FFFFFF',
-    outlineColor: '#000000',
-    outlineWidth: 2,
-    position: 'bottom',
-    marginBottom: 50,
-    animation: 'none'
-  },
-  effects: {
-    fadeIn: 0.5,
-    fadeOut: 0.5
+    gpuAcceleration: 'auto'
   }
 };
 
@@ -594,7 +406,6 @@ export interface SettingsProfile {
   settings: {
     contentType?: Partial<ContentTypeSettings>;
     imageGeneration?: Partial<ImageGenerationSettings>;
-    scriptAnalysis?: Partial<ScriptAnalysisSettings>;
     audio?: Partial<AudioSettings>;
     videoOutput?: Partial<VideoOutputSettings>;
   };
@@ -636,7 +447,6 @@ export interface UnifiedSettings {
 
   contentType: ContentTypeSettings;
   imageGeneration: ImageGenerationSettings;
-  scriptAnalysis: ScriptAnalysisSettings;
   audio: AudioSettings;
   videoOutput: VideoOutputSettings;
   api?: ApiSettings;
@@ -666,7 +476,6 @@ export const DEFAULT_UNIFIED_SETTINGS: UnifiedSettings = {
     recommendedStyles: ['cinematic', 'ghibli', 'pixar']
   },
   imageGeneration: DEFAULT_IMAGE_GENERATION,
-  scriptAnalysis: DEFAULT_SCRIPT_ANALYSIS,
   audio: DEFAULT_AUDIO,
   videoOutput: DEFAULT_VIDEO_OUTPUT,
   api: DEFAULT_API_SETTINGS,
@@ -719,12 +528,10 @@ export type DeepPartial<T> = {
 export type SettingsPath =
   | 'contentType'
   | 'imageGeneration'
-  | 'scriptAnalysis'
   | 'audio'
   | 'videoOutput'
   | `contentType.${keyof ContentTypeSettings}`
   | `imageGeneration.${keyof ImageGenerationSettings}`
-  | `scriptAnalysis.${keyof ScriptAnalysisSettings}`
   | `audio.${keyof AudioSettings}`
   | `videoOutput.${keyof VideoOutputSettings}`;
 
@@ -755,17 +562,6 @@ export const MIGRATIONS: SettingsMigration[] = [
           },
           additionalPrompt: old.additional_prompt || '',
           constraints: old.image_constraints || DEFAULT_IMAGE_GENERATION.constraints
-        },
-        scriptAnalysis: {
-          ...DEFAULT_SCRIPT_ANALYSIS,
-          sceneSettings: {
-            ...DEFAULT_SCRIPT_ANALYSIS.sceneSettings,
-            targetCount: old.target_scenes || 0
-          },
-          textHandling: {
-            ...DEFAULT_SCRIPT_ANALYSIS.textHandling,
-            preserveOriginal: old.script_mode === 'preserve'
-          }
         },
         audio: {
           ...DEFAULT_AUDIO,

@@ -5,10 +5,11 @@
  * - 프리셋 스타일 선택
  * - 커스텀 스타일 추가
  * - 이미지 제약조건
+ * - JSON 스타일 가져오기/내보내기
  */
 
 import React, { useState } from 'react';
-import { X, Palette, Plus } from 'lucide-react';
+import { X, Palette, Plus, FileJson } from 'lucide-react';
 import {
   STYLE_PRESETS, CONSTRAINT_OPTIONS,
   ImageConstraints, CustomStyle
@@ -23,6 +24,7 @@ interface StylePanelProps {
   imageConstraints: ImageConstraints;
   onConstraintToggle: (key: keyof ImageConstraints) => void;
   onClose: () => void;
+  onOpenJsonImport?: () => void;  // JSON 가져오기 모달 열기
 }
 
 export const StylePanel: React.FC<StylePanelProps> = ({
@@ -33,7 +35,8 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   onDeleteCustomStyle,
   imageConstraints,
   onConstraintToggle,
-  onClose
+  onClose,
+  onOpenJsonImport
 }) => {
   const [isAddingStyle, setIsAddingStyle] = useState(false);
   const [newStyleName, setNewStyleName] = useState('');
@@ -142,13 +145,24 @@ export const StylePanel: React.FC<StylePanelProps> = ({
               </div>
             </div>
           ) : (
-            <button
-              className="btn btn-ghost btn-sm full-width"
-              onClick={() => setIsAddingStyle(true)}
-            >
-              <Plus size={14} />
-              커스텀 스타일 추가
-            </button>
+            <div className="style-action-buttons">
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => setIsAddingStyle(true)}
+              >
+                <Plus size={14} />
+                커스텀 추가
+              </button>
+              {onOpenJsonImport && (
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={onOpenJsonImport}
+                >
+                  <FileJson size={14} />
+                  JSON 스타일
+                </button>
+              )}
+            </div>
           )}
         </div>
 

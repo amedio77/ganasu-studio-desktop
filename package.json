@@ -12,8 +12,9 @@
     "build:mac": "tsc && vite build && electron-builder --mac",
     "build:linux": "tsc && vite build && electron-builder --linux",
     "preview": "vite preview",
-    "electron:dev": "concurrently \"vite\" \"electron .\"",
-    "typecheck": "tsc --noEmit"
+    "electron:dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "setup:python": "node scripts/setup-python-embedded.js"
   },
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
@@ -25,6 +26,7 @@
     "i18next": "^23.11.5",
     "jszip": "^3.10.1",
     "lucide-react": "^0.561.0",
+    "python-shell": "^5.0.0",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "react-i18next": "^14.1.2",
@@ -37,6 +39,7 @@
     "@types/react-dom": "^19.0.0",
     "@types/uuid": "^9.0.8",
     "@vitejs/plugin-react": "^5.0.0",
+    "adm-zip": "^0.5.16",
     "concurrently": "^8.2.2",
     "electron": "^28.0.0",
     "electron-builder": "^24.9.1",
@@ -61,6 +64,23 @@
       {
         "from": "resources/",
         "to": "resources/"
+      },
+      {
+        "from": "python/",
+        "to": "python/",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**"
+        ]
+      },
+      {
+        "from": "python-embedded/",
+        "to": "python-embedded/",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc"
+        ]
       }
     ],
     "win": {

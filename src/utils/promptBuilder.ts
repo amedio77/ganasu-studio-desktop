@@ -42,7 +42,6 @@ export const buildReferencePrompts = (
     backgrounds: ReferenceImage[];
     styles: ReferenceImage[];
     objects: ReferenceImage[];
-    globalStrength: number;
   }
 ): { prompt: string; images: string[] } => {
   const parts: string[] = [];
@@ -123,10 +122,13 @@ export const buildImagePromptWithSettings = (
     parts.push(`[Main Characters]\n${context.mainCharacters.join('; ')}`);
   }
 
-  // 3. 참조 이미지
+  // 3. 참조 이미지 (prompt와 images를 별도로 처리)
   const refResult = buildReferencePrompts(settings.referenceImages);
   if (refResult.prompt) {
     parts.push(refResult.prompt);
+  }
+  // 이미지는 prompt 유무와 관계없이 항상 추가
+  if (refResult.images.length > 0) {
     images.push(...refResult.images);
   }
 

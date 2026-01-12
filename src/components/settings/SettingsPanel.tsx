@@ -12,9 +12,9 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  Settings, X, ChevronLeft, ChevronRight,
-  Monitor, Image, FileText, Volume2, Film,
-  User, Save, RotateCcw, Download, Upload, Key
+  Settings, X,
+  Monitor, Image, Volume2, Film,
+  User, Save, RotateCcw, Key
 } from 'lucide-react';
 import {
   useSettings,
@@ -23,18 +23,14 @@ import {
   useVideoOutputSettings
 } from '../../contexts/SettingsContext';
 import type {
-  TTSProvider,
-  VideoCodec,
-  EncodingPreset,
-  SubtitleAnimation
+  GpuAcceleration
 } from '../../types/settings';
 import ContentTypeSelector from './ContentTypeSelector';
 import ImageSettingsPanel from './ImageSettingsPanel';
-import { ScriptAnalysisPanel } from './ScriptAnalysisPanel';
 import { ProfileManager } from './ProfileManager';
 
 // 설정 탭 정의
-type SettingsTab = 'content' | 'image' | 'script' | 'audio' | 'video' | 'api';
+type SettingsTab = 'content' | 'image' | 'audio' | 'video' | 'api';
 
 interface SettingsPanelProps {
   isOpen: boolean;
@@ -74,7 +70,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const tabs: { id: SettingsTab; icon: React.ReactNode; label: string }[] = [
     { id: 'content', icon: <Monitor size={18} />, label: t('settings.tabs.content', '콘텐츠') },
     { id: 'image', icon: <Image size={18} />, label: t('settings.tabs.image', '이미지') },
-    { id: 'script', icon: <FileText size={18} />, label: t('settings.tabs.script', '대본') },
     { id: 'audio', icon: <Volume2 size={18} />, label: t('settings.tabs.audio', '오디오') },
     { id: 'video', icon: <Film size={18} />, label: t('settings.tabs.video', '비디오') },
     { id: 'api', icon: <Key size={18} />, label: t('settings.tabs.api', 'API 키') }
@@ -138,10 +133,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <ImageSettingsPanel expanded={true} />
             )}
 
-            {activeTab === 'script' && (
-              <ScriptAnalysisPanel expanded={true} />
-            )}
-
             {activeTab === 'audio' && (
               <AudioSettingsTab />
             )}
@@ -193,7 +184,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 };
 
 /**
- * 오디오 설정 탭
+ * 오디오 설정 탭 (간소화됨 - TTS 음성 설정만)
  */
 const AudioSettingsTab: React.FC = () => {
   const { t } = useTranslation();
@@ -205,18 +196,6 @@ const AudioSettingsTab: React.FC = () => {
         <h3>{t('settings.audio.tts', 'TTS 설정')}</h3>
 
         <div className="form-group">
-          <label>{t('settings.audio.provider', 'TTS 제공자')}</label>
-          <select
-            value={audioSettings.tts.provider}
-            onChange={(e) => updateAudio({ tts: { provider: e.target.value as TTSProvider } })}
-          >
-            <option value="elevenlabs">ElevenLabs</option>
-            <option value="google">Google Cloud TTS</option>
-            <option value="azure">Azure TTS</option>
-          </select>
-        </div>
-
-        <div className="form-group">
           <label>{t('settings.audio.voiceId', '음성 ID')}</label>
           <input
             type="text"
@@ -224,171 +203,30 @@ const AudioSettingsTab: React.FC = () => {
             onChange={(e) => updateAudio({ tts: { voiceId: e.target.value } })}
             placeholder="음성 ID..."
           />
-        </div>
-
-        <div className="slider-row">
-          <label>
-            {t('settings.audio.stability', '안정성')}
-            <span className="slider-value">{Math.round(audioSettings.tts.stability * 100)}%</span>
-          </label>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={audioSettings.tts.stability * 100}
-            onChange={(e) => updateAudio({ tts: { stability: parseInt(e.target.value) / 100 } })}
-          />
-        </div>
-
-        <div className="slider-row">
-          <label>
-            {t('settings.audio.similarity', '유사성')}
-            <span className="slider-value">{Math.round(audioSettings.tts.similarity * 100)}%</span>
-          </label>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={audioSettings.tts.similarity * 100}
-            onChange={(e) => updateAudio({ tts: { similarity: parseInt(e.target.value) / 100 } })}
-          />
-        </div>
-
-        <div className="slider-row">
-          <label>
-            {t('settings.audio.speed', '속도')}
-            <span className="slider-value">{audioSettings.tts.speed.toFixed(1)}x</span>
-          </label>
-          <input
-            type="range"
-            min={50}
-            max={200}
-            value={audioSettings.tts.speed * 100}
-            onChange={(e) => updateAudio({ tts: { speed: parseInt(e.target.value) / 100 } })}
-          />
-        </div>
-      </div>
-
-      <div className="settings-section">
-        <h3>{t('settings.audio.processing', '오디오 처리')}</h3>
-
-        <div className="toggle-row">
-          <label>{t('settings.audio.normalizeVolume', '볼륨 정규화')}</label>
-          <label className="toggle-switch">
-            <input
-              type="checkbox"
-              checked={audioSettings.processing.normalizeVolume}
-              onChange={(e) => updateAudio({
-                processing: { normalizeVolume: e.target.checked }
-              })}
-            />
-            <span className="toggle-slider"></span>
-          </label>
-        </div>
-
-        {audioSettings.processing.normalizeVolume && (
-          <div className="form-group">
-            <label>{t('settings.audio.targetLoudness', '목표 라우드니스 (LUFS)')}</label>
-            <input
-              type="number"
-              min={-30}
-              max={0}
-              value={audioSettings.processing.targetLoudness}
-              onChange={(e) => updateAudio({
-                processing: { targetLoudness: parseInt(e.target.value) || -14 }
-              })}
-            />
-          </div>
-        )}
-
-        <div className="toggle-row">
-          <label>{t('settings.audio.removeSilence', '무음 제거')}</label>
-          <label className="toggle-switch">
-            <input
-              type="checkbox"
-              checked={audioSettings.processing.removeSilence}
-              onChange={(e) => updateAudio({
-                processing: { removeSilence: e.target.checked }
-              })}
-            />
-            <span className="toggle-slider"></span>
-          </label>
+          <span className="form-hint">
+            {t('settings.audio.voiceIdHint', 'ElevenLabs 대시보드에서 음성 ID를 확인하세요')}
+          </span>
         </div>
 
         <div className="form-group">
-          <label>{t('settings.audio.addPadding', '오디오 패딩 (ms)')}</label>
-          <input
-            type="number"
-            min={0}
-            max={2000}
-            step={50}
-            value={audioSettings.processing.addPadding}
-            onChange={(e) => updateAudio({
-              processing: { addPadding: parseInt(e.target.value) || 0 }
-            })}
-          />
+          <label>{t('settings.audio.modelId', '모델 ID')}</label>
+          <select
+            value={audioSettings.tts.modelId}
+            onChange={(e) => updateAudio({ tts: { modelId: e.target.value } })}
+          >
+            <option value="eleven_multilingual_v2">Multilingual v2 (권장)</option>
+            <option value="eleven_turbo_v2_5">Turbo v2.5 (빠름)</option>
+            <option value="eleven_turbo_v2">Turbo v2</option>
+            <option value="eleven_monolingual_v1">Monolingual v1</option>
+          </select>
         </div>
-      </div>
-
-      <div className="settings-section">
-        <h3>{t('settings.audio.mixing', '배경음악')}</h3>
-
-        <div className="toggle-row">
-          <label>{t('settings.audio.bgMusicEnabled', '배경음악 사용')}</label>
-          <label className="toggle-switch">
-            <input
-              type="checkbox"
-              checked={audioSettings.mixing.bgMusicEnabled}
-              onChange={(e) => updateAudio({
-                mixing: { bgMusicEnabled: e.target.checked }
-              })}
-            />
-            <span className="toggle-slider"></span>
-          </label>
-        </div>
-
-        {audioSettings.mixing.bgMusicEnabled && (
-          <>
-            <div className="slider-row">
-              <label>
-                {t('settings.audio.bgMusicVolume', '배경음악 볼륨')}
-                <span className="slider-value">
-                  {Math.round(audioSettings.mixing.bgMusicVolume * 100)}%
-                </span>
-              </label>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={audioSettings.mixing.bgMusicVolume * 100}
-                onChange={(e) => updateAudio({
-                  mixing: { bgMusicVolume: parseInt(e.target.value) / 100 }
-                })}
-              />
-            </div>
-
-            <div className="toggle-row">
-              <label>{t('settings.audio.ducking', '덕킹 (음성 시 볼륨 낮춤)')}</label>
-              <label className="toggle-switch">
-                <input
-                  type="checkbox"
-                  checked={audioSettings.mixing.ducking}
-                  onChange={(e) => updateAudio({
-                    mixing: { ducking: e.target.checked }
-                  })}
-                />
-                <span className="toggle-slider"></span>
-              </label>
-            </div>
-          </>
-        )}
       </div>
     </div>
   );
 };
 
 /**
- * 비디오 출력 설정 탭
+ * 비디오 출력 설정 탭 (간소화됨 - 해상도, FPS, GPU 가속만)
  */
 const VideoSettingsTab: React.FC = () => {
   const { t } = useTranslation();
@@ -461,21 +299,6 @@ const VideoSettingsTab: React.FC = () => {
         <h3>{t('settings.video.encoding', '인코딩')}</h3>
 
         <div className="form-group">
-          <label>{t('settings.video.codec', '코덱')}</label>
-          <select
-            value={videoSettings.encoding.codec}
-            onChange={(e) => updateVideoOutput({
-              encoding: { codec: e.target.value as VideoCodec }
-            })}
-          >
-            <option value="h264">H.264 (호환성 최고)</option>
-            <option value="h265">H.265/HEVC (효율적)</option>
-            <option value="vp9">VP9 (웹 최적화)</option>
-            <option value="av1">AV1 (최신)</option>
-          </select>
-        </div>
-
-        <div className="form-group">
           <label>{t('settings.video.fps', '프레임레이트')}</label>
           <select
             value={videoSettings.encoding.fps}
@@ -489,183 +312,21 @@ const VideoSettingsTab: React.FC = () => {
           </select>
         </div>
 
-        <div className="slider-row">
-          <label>
-            {t('settings.video.quality', '품질 (CRF)')}
-            <span className="slider-value">{videoSettings.encoding.crf}</span>
-          </label>
-          <input
-            type="range"
-            min={0}
-            max={51}
-            value={videoSettings.encoding.crf}
-            onChange={(e) => updateVideoOutput({
-              encoding: { crf: parseInt(e.target.value) }
-            })}
-          />
-          <span className="slider-hint">낮을수록 고품질</span>
-        </div>
-
         <div className="form-group">
-          <label>{t('settings.video.preset', '인코딩 속도')}</label>
+          <label>{t('settings.video.gpuAcceleration', 'GPU 가속')}</label>
           <select
-            value={videoSettings.encoding.preset}
+            value={videoSettings.encoding.gpuAcceleration || 'auto'}
             onChange={(e) => updateVideoOutput({
-              encoding: { preset: e.target.value as EncodingPreset }
+              encoding: { gpuAcceleration: e.target.value as GpuAcceleration }
             })}
           >
-            <option value="ultrafast">{t('settings.video.ultrafast', '초고속')}</option>
-            <option value="fast">{t('settings.video.fast', '빠름')}</option>
-            <option value="medium">{t('settings.video.medium', '보통')}</option>
-            <option value="slow">{t('settings.video.slow', '느림')}</option>
-            <option value="veryslow">{t('settings.video.veryslow', '매우 느림')}</option>
+            <option value="auto">{t('settings.video.gpuAuto', '🔄 자동 (GPU 있으면 사용)')}</option>
+            <option value="gpu">{t('settings.video.gpuForce', '⚡ GPU 강제 (NVENC)')}</option>
+            <option value="cpu">{t('settings.video.cpuOnly', '💻 CPU만 사용 (libx264)')}</option>
           </select>
-        </div>
-      </div>
-
-      <div className="settings-section">
-        <h3>{t('settings.video.subtitle', '자막')}</h3>
-
-        <div className="toggle-row">
-          <label>{t('settings.video.subtitleEnabled', '자막 사용')}</label>
-          <label className="toggle-switch">
-            <input
-              type="checkbox"
-              checked={videoSettings.subtitle.enabled}
-              onChange={(e) => updateVideoOutput({
-                subtitle: { enabled: e.target.checked }
-              })}
-            />
-            <span className="toggle-slider"></span>
-          </label>
-        </div>
-
-        {videoSettings.subtitle.enabled && (
-          <>
-            <div className="toggle-row">
-              <label>{t('settings.video.burnIn', '자막 번인 (영상에 굽기)')}</label>
-              <label className="toggle-switch">
-                <input
-                  type="checkbox"
-                  checked={videoSettings.subtitle.burnIn}
-                  onChange={(e) => updateVideoOutput({
-                    subtitle: { burnIn: e.target.checked }
-                  })}
-                />
-                <span className="toggle-slider"></span>
-              </label>
-            </div>
-
-            <div className="form-row-2">
-              <div className="form-group">
-                <label>{t('settings.video.font', '글꼴')}</label>
-                <input
-                  type="text"
-                  value={videoSettings.subtitle.font}
-                  onChange={(e) => updateVideoOutput({
-                    subtitle: { font: e.target.value }
-                  })}
-                />
-              </div>
-              <div className="form-group">
-                <label>{t('settings.video.fontSize', '글꼴 크기')}</label>
-                <input
-                  type="number"
-                  min={12}
-                  max={200}
-                  value={videoSettings.subtitle.fontSize}
-                  onChange={(e) => updateVideoOutput({
-                    subtitle: { fontSize: parseInt(e.target.value) || 48 }
-                  })}
-                />
-              </div>
-            </div>
-
-            <div className="form-row-2">
-              <div className="form-group">
-                <label>{t('settings.video.fontColor', '글꼴 색상')}</label>
-                <input
-                  type="color"
-                  value={videoSettings.subtitle.fontColor}
-                  onChange={(e) => updateVideoOutput({
-                    subtitle: { fontColor: e.target.value }
-                  })}
-                />
-              </div>
-              <div className="form-group">
-                <label>{t('settings.video.outlineColor', '테두리 색상')}</label>
-                <input
-                  type="color"
-                  value={videoSettings.subtitle.outlineColor}
-                  onChange={(e) => updateVideoOutput({
-                    subtitle: { outlineColor: e.target.value }
-                  })}
-                />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label>{t('settings.video.position', '위치')}</label>
-              <select
-                value={videoSettings.subtitle.position}
-                onChange={(e) => updateVideoOutput({
-                  subtitle: { position: e.target.value as 'top' | 'center' | 'bottom' }
-                })}
-              >
-                <option value="top">{t('settings.video.posTop', '상단')}</option>
-                <option value="center">{t('settings.video.posCenter', '중앙')}</option>
-                <option value="bottom">{t('settings.video.posBottom', '하단')}</option>
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label>{t('settings.video.animation', '애니메이션')}</label>
-              <select
-                value={videoSettings.subtitle.animation}
-                onChange={(e) => updateVideoOutput({
-                  subtitle: { animation: e.target.value as SubtitleAnimation }
-                })}
-              >
-                <option value="none">{t('settings.video.animNone', '없음')}</option>
-                <option value="fade">{t('settings.video.animFade', '페이드')}</option>
-                <option value="slide">{t('settings.video.animSlide', '슬라이드')}</option>
-                <option value="typewriter">{t('settings.video.animTypewriter', '타자기')}</option>
-              </select>
-            </div>
-          </>
-        )}
-      </div>
-
-      <div className="settings-section">
-        <h3>{t('settings.video.effects', '효과')}</h3>
-
-        <div className="form-row-2">
-          <div className="form-group">
-            <label>{t('settings.video.fadeIn', '페이드 인 (초)')}</label>
-            <input
-              type="number"
-              min={0}
-              max={5}
-              step={0.1}
-              value={videoSettings.effects.fadeIn}
-              onChange={(e) => updateVideoOutput({
-                effects: { fadeIn: parseFloat(e.target.value) || 0 }
-              })}
-            />
-          </div>
-          <div className="form-group">
-            <label>{t('settings.video.fadeOut', '페이드 아웃 (초)')}</label>
-            <input
-              type="number"
-              min={0}
-              max={5}
-              step={0.1}
-              value={videoSettings.effects.fadeOut}
-              onChange={(e) => updateVideoOutput({
-                effects: { fadeOut: parseFloat(e.target.value) || 0 }
-              })}
-            />
-          </div>
+          <span className="form-hint">
+            {t('settings.video.gpuHint', 'NVIDIA GPU가 있으면 인코딩 속도가 크게 향상됩니다')}
+          </span>
         </div>
       </div>
     </div>

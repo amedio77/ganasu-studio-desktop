@@ -67,9 +67,16 @@ export const ActionBar: React.FC<ActionBarProps> = ({
               <div
                 className="progress-fill-mini"
                 style={{ width: `${progressPercent}%` }}
-              />
+              >
+                {progressPercent > 10 && (
+                  <span className="progress-percent">{progressPercent}%</span>
+                )}
+              </div>
             </div>
-            <span className="progress-text">{progress.stage}</span>
+            <span className="progress-text">
+              {progressPercent < 10 && `${progressPercent}% `}
+              {progress.stage}
+            </span>
           </>
         ) : (
           <span className="progress-text idle">준비됨</span>

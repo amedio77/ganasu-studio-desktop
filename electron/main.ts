@@ -24,6 +24,7 @@ import { UpdateService } from './services/UpdateService';
 import { registerApiHandlers } from './ipc/api-handlers';
 import { registerFileHandlers } from './ipc/file-handlers';
 import { registerFFmpegHandlers } from './ipc/ffmpeg-handlers';
+import { registerPythonHandlers } from './ipc/python-handlers';
 
 // Logger
 import { mainLogger, logInfo, logError, logWarn, logDebug } from './utils/logger';
@@ -362,8 +363,11 @@ function registerIpcHandlers(): void {
   // 파일 시스템 핸들러
   registerFileHandlers(ipcMain, projectService);
 
-  // FFmpeg 핸들러
-  registerFFmpegHandlers(ipcMain, ffmpegService, mainWindow);
+  // FFmpeg 핸들러 (getter 함수 사용 - 초기화 순서 문제 해결)
+  registerFFmpegHandlers(ipcMain, ffmpegService, () => mainWindow);
+
+  // Python/MoviePy 핸들러 (부드러운 Ken Burns 효과용)
+  registerPythonHandlers(ipcMain, () => mainWindow);
 
   // 기본 핸들러들
 
@@ -476,25 +480,21 @@ app.on('before-quit', async () => {
   await projectService.cleanupTemp();
 });
 
-// 두 번째 인스턴스 방지 (프로덕션에서만 활성화)
-if (!isDev) {
-  const gotTheLock = app.requestSingleInstanceLock();
-  logInfo('Main', 'Single instance lock', { gotTheLock });
+// 두 번째 인스턴스 방지 (개발/프로덕션 모두)
+const gotTheLock = app.requestSingleInstanceLock();
+logInfo('Main', 'Single instance lock', { gotTheLock, isDev });
 
-  if (!gotTheLock) {
-    logWarn('Main', 'Another instance is running, quitting...');
-    app.quit();
-  } else {
-    app.on('second-instance', () => {
-      // 이미 실행 중이면 기존 윈도우 포커스
-      if (mainWindow) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.focus();
-      }
-    });
-  }
+if (!gotTheLock) {
+  logWarn('Main', 'Another instance is running, quitting...');
+  app.quit();
 } else {
-  logDebug('Main', 'Dev mode - skipping single instance lock');
+  app.on('second-instance', () => {
+    // 이미 실행 중이면 기존 윈도우 포커스
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
 }
 
 // 에러 핸들링

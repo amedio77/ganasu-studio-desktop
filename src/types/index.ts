@@ -235,6 +235,10 @@ export interface Subtitle {
   text: string;
   audioUrl?: string;
   duration?: number;
+  // 단계별 재생성 지원 필드
+  audioStatus?: 'pending' | 'generating' | 'completed' | 'error';
+  audioRetryCount?: number;
+  audioError?: string;
 }
 
 // ===== 씬 =====
@@ -250,6 +254,26 @@ export interface Scene {
   totalDuration?: number;
   status: 'pending' | 'generating' | 'completed' | 'error';
   selected: boolean;
+  // 단계별 재생성 지원 필드
+  imageRetryCount?: number;
+  imageError?: string;
+}
+
+// ===== 재생성 상태 통계 =====
+
+export interface RegenerationStats {
+  images: {
+    completed: number;
+    failed: number;
+    pending: number;
+    total: number;
+  };
+  tts: {
+    completed: number;
+    failed: number;
+    pending: number;
+    total: number;
+  };
 }
 
 // ===== 커스텀 스타일 =====
@@ -461,6 +485,51 @@ export interface DirectEncodeResult {
   error?: string;
 }
 
+// ===== Python/MoviePy 타입 =====
+
+export interface PythonStatus {
+  pythonAvailable: boolean;
+  moviepyInstalled: boolean;
+  pythonVersion?: string;
+  scriptPath: string;
+}
+
+// Python 환경 상세 상태 (설정 위저드용)
+export interface PythonEnvironmentStatus {
+  pythonAvailable: boolean;
+  pythonVersion?: string;
+  pythonPath?: string;
+  usingEmbeddedPython: boolean;
+  moviepyInstalled: boolean;
+  moviepyVersion?: string;
+  pillowInstalled: boolean;
+  pillowVersion?: string;
+  numpyInstalled: boolean;
+  numpyVersion?: string;
+  ffmpegAvailable: boolean;
+  nvencAvailable: boolean;
+  allRequirementsMet: boolean;
+  missingPackages: string[];
+  installCommand?: string;
+  scriptPath: string;
+}
+
+export interface MoviePyEncodeOptions {
+  scenes: MoviePySceneData[];
+  outputPath: string;
+  resolution: { width: number; height: number };
+  fps: number;
+  gpuAcceleration?: 'auto' | 'gpu' | 'cpu';  // GPU 가속 옵션
+}
+
+export interface MoviePySceneData {
+  id: string;
+  imageData: string;        // base64 data URL
+  motionType?: string;      // zoomIn, zoomOut, panLeft, panRight, etc.
+  duration: number;
+  audioData?: string;       // base64 audio data (optional)
+}
+
 // ===== Electron API 타입 =====
 
 export interface ElectronAPI {
@@ -522,6 +591,7 @@ export interface ElectronAPI {
   saveImageToProject(projectId: string, sceneId: string, imageData: string): Promise<string>;
   saveAudioToProject(projectId: string, sceneId: string, subtitleId: string, audioData: ArrayBuffer): Promise<string>;
   getProjectPath(projectId: string): Promise<string>;
+  readStaticImage(relativePath: string): Promise<string | null>;
 
   // 스크립트 분석 이력
   loadLatestScriptAnalysis(projectId: string): Promise<StoredScriptAnalysisResult | null>;
@@ -532,6 +602,12 @@ export interface ElectronAPI {
   encodeVideo(options: unknown): Promise<string>;
   encodeVideoDirect(options: DirectEncodeOptions): Promise<DirectEncodeResult>;
   cancelEncode(): Promise<boolean>;
+
+  // Python/MoviePy (부드러운 Ken Burns 효과)
+  checkPython(): Promise<PythonStatus>;
+  checkPythonDetailed(): Promise<PythonEnvironmentStatus>;
+  installPythonRequirements(): Promise<{ success: boolean; output: string; error?: string }>;
+  encodeVideoMoviePy(options: MoviePyEncodeOptions): Promise<DirectEncodeResult>;
 
   // 큐 관리
   getQueueStatus(): Promise<unknown>;

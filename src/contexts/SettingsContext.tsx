@@ -27,7 +27,6 @@ import {
   DEFAULT_UNIFIED_SETTINGS,
   ContentTypeSettings,
   ImageGenerationSettings,
-  ScriptAnalysisSettings,
   AudioSettings,
   VideoOutputSettings,
   migrateSettings
@@ -296,7 +295,6 @@ function settingsReducer(state: SettingsState, action: SettingsAction): Settings
         ? {
             contentType: profile.settings.contentType as ContentTypeSettings | undefined,
             imageGeneration: profile.settings.imageGeneration as ImageGenerationSettings | undefined,
-            scriptAnalysis: profile.settings.scriptAnalysis as ScriptAnalysisSettings | undefined,
             audio: profile.settings.audio as AudioSettings | undefined,
             videoOutput: profile.settings.videoOutput as VideoOutputSettings | undefined
           }
@@ -420,7 +418,6 @@ interface SettingsContextValue {
   // 카테고리별 업데이트 (편의 메서드)
   updateContentType: (updates: DeepPartial<ContentTypeSettings>) => void;
   updateImageGeneration: (updates: DeepPartial<ImageGenerationSettings>) => void;
-  updateScriptAnalysis: (updates: DeepPartial<ScriptAnalysisSettings>) => void;
   updateAudio: (updates: DeepPartial<AudioSettings>) => void;
   updateVideoOutput: (updates: DeepPartial<VideoOutputSettings>) => void;
 
@@ -593,11 +590,6 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     updateSetting('imageGeneration', newSettings);
   }, [state.merged.imageGeneration, updateSetting]);
 
-  const updateScriptAnalysis = useCallback((updates: DeepPartial<ScriptAnalysisSettings>) => {
-    const newSettings = deepMerge(state.merged.scriptAnalysis, updates);
-    updateSetting('scriptAnalysis', newSettings);
-  }, [state.merged.scriptAnalysis, updateSetting]);
-
   const updateAudio = useCallback((updates: DeepPartial<AudioSettings>) => {
     const newSettings = deepMerge(state.merged.audio, updates);
     updateSetting('audio', newSettings);
@@ -629,7 +621,6 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       version: state.merged.version,
       settings: {
         imageGeneration: state.merged.imageGeneration,
-        scriptAnalysis: state.merged.scriptAnalysis,
         audio: state.merged.audio,
         videoOutput: state.merged.videoOutput
       },
@@ -753,7 +744,6 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     resetSetting,
     updateContentType,
     updateImageGeneration,
-    updateScriptAnalysis,
     updateAudio,
     updateVideoOutput,
     setActiveProfile,
@@ -779,7 +769,6 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     resetSetting,
     updateContentType,
     updateImageGeneration,
-    updateScriptAnalysis,
     updateAudio,
     updateVideoOutput,
     setActiveProfile,
@@ -856,17 +845,6 @@ export function useImageGenerationSettings() {
   return {
     imageGeneration: settings.imageGeneration,
     updateImageGeneration
-  };
-}
-
-/**
- * 대본 분석 설정 훅
- */
-export function useScriptAnalysisSettings() {
-  const { settings, updateScriptAnalysis } = useSettings();
-  return {
-    scriptAnalysis: settings.scriptAnalysis,
-    updateScriptAnalysis
   };
 }
 

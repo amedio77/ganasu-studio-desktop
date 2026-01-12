@@ -234,16 +234,55 @@ ${scriptModeGuide}
       fullPrompt = `[Style: ${options.style}] ${fullPrompt}`;
     }
 
+    // 참조 이미지 처리
+    const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
+
+    if (options?.referenceImages && options.referenceImages.length > 0) {
+      console.log(`[Web Mock] Processing ${options.referenceImages.length} reference images...`);
+
+      for (const imgData of options.referenceImages) {
+        // data:image/xxx;base64,xxx 형식 파싱
+        const base64Match = imgData.match(/^data:([^;]+);base64,(.+)$/);
+        if (base64Match) {
+          parts.push({
+            inlineData: {
+              mimeType: base64Match[1],
+              data: base64Match[2]
+            }
+          });
+          console.log(`[Web Mock] Added reference image: ${base64Match[1]}`);
+        } else {
+          console.warn('[Web Mock] Unknown image format, trying as base64');
+          parts.push({
+            inlineData: {
+              mimeType: 'image/png',
+              data: imgData
+            }
+          });
+        }
+      }
+
+      // 참조 이미지와 함께 프롬프트 추가
+      parts.push({
+        text: `Using these reference images for style and character consistency, generate: ${fullPrompt}`
+      });
+
+      console.log(`[Web Mock] Sending ${parts.length - 1} images with prompt to Gemini`);
+    } else {
+      // 참조 이미지 없는 경우 텍스트만
+      parts.push({ text: fullPrompt });
+    }
+
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
-        // Gemini 이미지 생성 API 호출 (imagen 모델 사용)
+        // Gemini 이미지 생성 API 호출
         const response = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent?key=${apiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              contents: [{ parts: [{ text: fullPrompt }] }],
+              contents: [{ parts }],
               generationConfig: {
                 responseModalities: ['TEXT', 'IMAGE']
               }
@@ -264,9 +303,9 @@ ${scriptModeGuide}
         }
 
         const data = await response.json();
-        const parts = data.candidates?.[0]?.content?.parts;
+        const responseParts = data.candidates?.[0]?.content?.parts;
 
-        if (!parts || parts.length === 0) {
+        if (!responseParts || responseParts.length === 0) {
           lastError = 'Empty response parts';
           if (attempt < maxRetries) {
             await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
@@ -276,7 +315,7 @@ ${scriptModeGuide}
         }
 
         // 이미지 데이터 찾기
-        const imagePart = parts.find((p: any) => p.inlineData);
+        const imagePart = responseParts.find((p: any) => p.inlineData);
         if (imagePart?.inlineData?.data) {
           const mimeType = imagePart.inlineData.mimeType || 'image/png';
           console.log('[Web Mock] Image generated successfully');
@@ -288,7 +327,7 @@ ${scriptModeGuide}
         }
 
         // 텍스트 응답 확인 (거부 메시지일 수 있음)
-        const textPart = parts.find((p: any) => p.text);
+        const textPart = responseParts.find((p: any) => p.text);
         if (textPart?.text) {
           console.warn(`[Attempt ${attempt}/${maxRetries}] Text response:`, textPart.text);
           if (textPart.text.includes('safety') || textPart.text.includes('policy')) {
@@ -559,6 +598,27 @@ ${scriptModeGuide}
     return `/mock/projects/${projectId}`;
   },
 
+  async readStaticImage(relativePath: string): Promise<string | null> {
+    // 웹 환경에서는 fetch로 이미지 읽기 시도
+    try {
+      const response = await fetch(relativePath);
+      if (!response.ok) {
+        console.error('[Mock] Failed to fetch image:', relativePath);
+        return null;
+      }
+      const blob = await response.blob();
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result as string);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    } catch (error) {
+      console.error('[Mock] Failed to read static image:', relativePath, error);
+      return null;
+    }
+  },
+
   // === 스크립트 분석 이력 (모의) ===
   async loadLatestScriptAnalysis(projectId: string) {
     const stored = localStorage.getItem(`ganasu_script_latest_${projectId}`);
@@ -622,6 +682,53 @@ ${scriptModeGuide}
 
   async cancelEncode() {
     return true;
+  },
+
+  // === Python/MoviePy (모의) ===
+  async checkPython() {
+    return {
+      pythonAvailable: false,
+      moviepyInstalled: false,
+      scriptPath: '/mock/python/motion_generator.py'
+    };
+  },
+
+  async checkPythonDetailed() {
+    return {
+      pythonAvailable: false,
+      pythonVersion: undefined,
+      pythonPath: undefined,
+      usingEmbeddedPython: false,
+      moviepyInstalled: false,
+      moviepyVersion: undefined,
+      pillowInstalled: false,
+      pillowVersion: undefined,
+      numpyInstalled: false,
+      numpyVersion: undefined,
+      ffmpegAvailable: false,
+      nvencAvailable: false,
+      allRequirementsMet: false,
+      missingPackages: ['Python 3.x (웹 환경에서는 사용 불가)'],
+      installCommand: 'Python 환경은 데스크톱 앱에서만 지원됩니다.',
+      scriptPath: '/mock/python/motion_generator.py'
+    };
+  },
+
+  async installPythonRequirements() {
+    console.log('[Web Mock] Python requirements installation not available in web mode');
+    return {
+      success: false,
+      output: '',
+      error: 'Python 패키지 설치는 데스크톱 앱에서만 가능합니다.'
+    };
+  },
+
+  async encodeVideoMoviePy(options) {
+    console.log('[Web Mock] MoviePy encoding not available in web mode');
+    return {
+      success: false,
+      error: 'MoviePy encoding is only available in Electron desktop app'
+    };
   },
 
   // === 큐 관리 (모의) ===

@@ -4,8 +4,11 @@
  * 프로젝트 및 파일 시스템 관련 IPC 핸들러
  */
 
-import { IpcMain } from 'electron';
+import { IpcMain, app } from 'electron';
 import { ProjectService, Project, ProjectSummary, ScriptAnalysisResult } from '../services/ProjectService';
+import * as path from 'path';
+import * as fs from 'fs';
+import { logDebug, logError } from '../utils/logger';
 
 // ==================== File Handlers 등록 ====================
 
@@ -88,5 +91,80 @@ export function registerFileHandlers(ipcMain: IpcMain, projectService: ProjectSe
    */
   ipcMain.handle('load-script-analysis', async (_, projectId: string, fileName: string): Promise<ScriptAnalysisResult | null> => {
     return projectService.loadScriptAnalysis(projectId, fileName);
+  });
+
+  /**
+   * 정적 이미지 파일 읽기 (public 폴더 내 파일을 base64로 반환)
+   * @param relativePath - public 폴더 기준 상대 경로 (예: "/image/cat-stickman.png")
+   * @returns base64 데이터 URL 또는 null
+   */
+  ipcMain.handle('read-static-image', async (_, relativePath: string): Promise<string | null> => {
+    try {
+      logDebug('FileHandler', 'Reading static image', { relativePath });
+
+      // 경로 정규화 (앞의 / 제거)
+      const normalizedPath = relativePath.startsWith('/') ? relativePath.slice(1) : relativePath;
+
+      // 여러 경로 후보 시도
+      const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+      const pathCandidates: string[] = [];
+
+      if (isDev) {
+        // 개발 모드: public 폴더
+        pathCandidates.push(
+          path.join(app.getAppPath(), 'public', normalizedPath),
+          path.join(process.cwd(), 'public', normalizedPath),
+          path.join(__dirname, '../../public', normalizedPath)
+        );
+      } else {
+        // 프로덕션: resources/public 또는 extraResources
+        pathCandidates.push(
+          path.join(process.resourcesPath, 'public', normalizedPath),
+          path.join(app.getAppPath(), 'public', normalizedPath),
+          path.join(app.getAppPath(), '..', 'public', normalizedPath)
+        );
+      }
+
+      logDebug('FileHandler', 'Trying path candidates', { candidates: pathCandidates });
+
+      let imagePath: string | null = null;
+      for (const candidate of pathCandidates) {
+        if (fs.existsSync(candidate)) {
+          imagePath = candidate;
+          break;
+        }
+      }
+
+      if (!imagePath) {
+        logError('FileHandler', 'Static image not found', { relativePath, triedPaths: pathCandidates });
+        return null;
+      }
+
+      // 파일 읽기 및 base64 변환
+      const imageBuffer = fs.readFileSync(imagePath);
+      const ext = path.extname(relativePath).toLowerCase();
+      const mimeType = ext === '.png' ? 'image/png'
+        : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg'
+        : ext === '.webp' ? 'image/webp'
+        : ext === '.gif' ? 'image/gif'
+        : 'image/png';
+
+      const base64Data = imageBuffer.toString('base64');
+      const dataUrl = `data:${mimeType};base64,${base64Data}`;
+
+      logDebug('FileHandler', 'Static image loaded', {
+        path: imagePath,
+        mimeType,
+        size: base64Data.length
+      });
+
+      return dataUrl;
+    } catch (error) {
+      logError('FileHandler', 'Failed to read static image', {
+        relativePath,
+        error: error instanceof Error ? error.message : String(error)
+      });
+      return null;
+    }
   });
 }

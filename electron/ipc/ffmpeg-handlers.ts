@@ -11,6 +11,52 @@ import { tmpdir } from 'os';
 import { FFmpegService, EncodeOptions as FFmpegEncodeOptions, ImageInput, AudioSegment, SubtitleInput } from '../services/FFmpegService';
 import { logInfo, logError, logWarn, logDebug } from '../utils/logger';
 
+// ==================== 다이나믹 모션 패턴 시스템 ====================
+
+/**
+ * 씬 인덱스에 따른 다이나믹 모션 타입 결정
+ *
+ * 패턴 설계 원칙:
+ * 1. 줌인/줌아웃 교차 (리듬감)
+ * 2. 패닝과 켄번스 삽입 (다양성)
+ * 3. 강한 모션과 부드러운 모션 밸런스
+ */
+/**
+ * 모션 패턴 설계 원칙 (눈에 띄는 Ken Burns 효과):
+ * - 모션 70% / 정지 30%
+ * - 확실히 보이는 줌/패닝 효과
+ * - 적절한 휴식을 위한 정지 씬 포함
+ */
+const DYNAMIC_MOTION_PATTERN = [
+  'zoomIn',           // 0: 확실한 줌인 (15%)
+  'panRight',         // 1: 우측 패닝
+  'zoomOutSlow',      // 2: 부드러운 줌아웃
+  'static',           // 3: 정지 (눈 휴식)
+  'kenBurnsLeftUp',   // 4: 대각선 + 줌인
+  'zoomInSlow',       // 5: 부드러운 줌인
+  'panLeft',          // 6: 좌측 패닝
+  'static',           // 7: 정지 (눈 휴식)
+  'zoomOut',          // 8: 확실한 줌아웃 (15%)
+  'kenBurnsRightDown',// 9: 대각선 + 줌아웃
+  'breathe',          // 10: 호흡 효과
+  'static',           // 11: 정지 (눈 휴식)
+  'float',            // 12: 부유 효과
+  'zoomInSlow',       // 13: 부드러운 줌인
+];
+
+/**
+ * 씬 인덱스 기반 다이나믹 모션 타입 반환
+ *
+ * 중요: AI가 설정한 motionType을 무시하고 항상 패턴 사용
+ * (AI가 kenBurns 등 과격한 효과를 남발하는 문제 방지)
+ */
+function getDynamicMotionType(sceneIndex: number, _explicitMotionType?: string): string {
+  // AI 설정 무시 - 항상 패턴 기반 자동 할당
+  // 사용자가 UI에서 직접 설정한 경우에만 해당 값 사용하도록 개선 필요
+  const patternIndex = sceneIndex % DYNAMIC_MOTION_PATTERN.length;
+  return DYNAMIC_MOTION_PATTERN[patternIndex];
+}
+
 // ==================== 보안 유틸리티 ====================
 
 /**
@@ -76,6 +122,8 @@ interface DirectEncodeRequest {
 interface DirectSceneData {
   id: string;
   imageData: string;        // base64 data URL
+  motionType?: string;      // 모션 효과: zoomIn, zoomOut, panLeft, panRight 등
+  transitionType?: string;  // 전환 효과: fade, slide, cut 등
   subtitles: DirectSubtitleData[];
 }
 
@@ -90,7 +138,7 @@ interface DirectSubtitleData {
 export function registerFFmpegHandlers(
   ipcMain: IpcMain,
   ffmpegService: FFmpegService,
-  mainWindow: BrowserWindow | null
+  getMainWindow: () => BrowserWindow | null
 ): void {
 
   /**
@@ -192,8 +240,9 @@ export function registerFFmpegHandlers(
 
       // 진행률 리스너 설정
       const progressHandler = (progress: FFmpegProgress) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('progress', {
+        const win = getMainWindow();
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('progress', {
             type: 'encode',
             current: progress.frames || 0,
             total: 100,
@@ -238,8 +287,9 @@ export function registerFFmpegHandlers(
       });
 
       // 에러 전송
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('error', {
+      const win = getMainWindow();
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('error', {
           type: 'encode',
           message: errorMsg || 'Encoding failed',
           details: { message: errorMsg, stack: errorStack }
@@ -280,6 +330,18 @@ export function registerFFmpegHandlers(
       for (let i = 0; i < scenes.length; i++) {
         const scene = scenes[i];
 
+        // 다이나믹 모션 타입 결정 (명시적 설정 또는 패턴 기반)
+        const dynamicMotion = getDynamicMotionType(i, scene.motionType);
+
+        // 모션/전환 효과 로깅
+        logInfo('FFmpeg', 'Scene motion config', {
+          sceneIndex: i,
+          sceneId: scene.id,
+          explicitMotion: scene.motionType || 'none',
+          appliedMotion: dynamicMotion,
+          transitionType: scene.transitionType || 'fade'
+        });
+
         // 이미지 저장
         if (!scene.imageData) {
           logWarn('FFmpeg', 'Scene has no image data, skipping', { sceneId: scene.id });
@@ -297,9 +359,11 @@ export function registerFFmpegHandlers(
         // 씬 길이 계산 (모든 자막 duration 합)
         const sceneDuration = scene.subtitles.reduce((sum, sub) => sum + (sub.duration || 3), 0) || 5;
 
+        // 다이나믹 모션 효과 적용
         images.push({
           path: imagePath,
-          duration: sceneDuration
+          duration: sceneDuration,
+          motionType: dynamicMotion  // 다이나믹 패턴 기반 모션
         });
 
         // 자막 및 오디오 처리
@@ -347,8 +411,9 @@ export function registerFFmpegHandlers(
 
       // 진행률 리스너 설정
       const progressHandler = (progress: FFmpegProgress) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('progress', {
+        const win = getMainWindow();
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('progress', {
             type: 'encode',
             current: progress.frames || 0,
             total: 100,
@@ -362,6 +427,17 @@ export function registerFFmpegHandlers(
       ffmpegService.on('progress', progressHandler);
 
       try {
+        // ========== 디버그: 인코딩 전 상태 확인 ==========
+        logInfo('FFmpeg', '========== ENCODE OPTIONS DEBUG ==========');
+        logInfo('FFmpeg', `[DEBUG] Total images: ${images.length}`);
+        images.forEach((img, idx) => {
+          logInfo('FFmpeg', `[DEBUG] Image[${idx}]: motionType="${img.motionType}", duration=${img.duration}s, path=${img.path}`);
+        });
+        logInfo('FFmpeg', `[DEBUG] Output: ${outputPath}`);
+        logInfo('FFmpeg', `[DEBUG] Resolution: ${resolution.width}x${resolution.height}`);
+        logInfo('FFmpeg', `[DEBUG] FPS: ${fps}, Codec: ${codec}, Bitrate: ${bitrate}`);
+        logInfo('FFmpeg', '==========================================');
+
         // 인코딩 실행
         const encodeOptions: FFmpegEncodeOptions = {
           images,
@@ -407,8 +483,9 @@ export function registerFFmpegHandlers(
       });
 
       // 에러 전송
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('error', {
+      const win = getMainWindow();
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('error', {
           type: 'encode',
           message: errorMsg || 'Encoding failed',
           details: { message: errorMsg, stack: errorStack }

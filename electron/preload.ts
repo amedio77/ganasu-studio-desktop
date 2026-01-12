@@ -104,6 +104,7 @@ export interface ElectronAPI {
   saveImageToProject: (projectId: string, sceneId: string, imageData: string) => Promise<string>;
   saveAudioToProject: (projectId: string, sceneId: string, subtitleId: string, audioData: ArrayBuffer) => Promise<string>;
   getProjectPath: (projectId: string) => Promise<string>;
+  readStaticImage: (relativePath: string) => Promise<string | null>;
 
   // Script Analysis History
   loadLatestScriptAnalysis: (projectId: string) => Promise<StoredScriptAnalysisResult | null>;
@@ -114,6 +115,12 @@ export interface ElectronAPI {
   encodeVideo: (options: EncodeOptions) => Promise<string>;
   encodeVideoDirect: (options: DirectEncodeOptions) => Promise<DirectEncodeResult>;
   cancelEncode: () => Promise<boolean>;
+
+  // Python/MoviePy (부드러운 Ken Burns 효과)
+  checkPython: () => Promise<PythonStatus>;
+  checkPythonDetailed: () => Promise<PythonEnvironmentStatus>;
+  installPythonRequirements: () => Promise<{ success: boolean; output: string; error?: string }>;
+  encodeVideoMoviePy: (options: MoviePyEncodeOptions) => Promise<DirectEncodeResult>;
 
   // Queue Management
   getQueueStatus: () => Promise<QueueStatus>;
@@ -195,6 +202,7 @@ interface ImageGenResult {
 interface TTSOptions {
   stability?: number;
   similarity?: number;
+  style?: number;
   modelId?: string;
 }
 
@@ -295,6 +303,49 @@ interface DirectEncodeResult {
   error?: string;
 }
 
+// Python/MoviePy types
+interface PythonStatus {
+  pythonAvailable: boolean;
+  moviepyInstalled: boolean;
+  pythonVersion?: string;
+  scriptPath: string;
+}
+
+// Python 환경 상세 상태 (설정 위저드용)
+interface PythonEnvironmentStatus {
+  pythonAvailable: boolean;
+  pythonVersion?: string;
+  pythonPath?: string;
+  usingEmbeddedPython: boolean;
+  moviepyInstalled: boolean;
+  moviepyVersion?: string;
+  pillowInstalled: boolean;
+  pillowVersion?: string;
+  numpyInstalled: boolean;
+  numpyVersion?: string;
+  ffmpegAvailable: boolean;
+  nvencAvailable: boolean;
+  allRequirementsMet: boolean;
+  missingPackages: string[];
+  installCommand?: string;
+  scriptPath: string;
+}
+
+interface MoviePyEncodeOptions {
+  scenes: MoviePySceneData[];
+  outputPath: string;
+  resolution: { width: number; height: number };
+  fps: number;
+}
+
+interface MoviePySceneData {
+  id: string;
+  imageData: string;        // base64 data URL
+  motionType?: string;      // zoomIn, zoomOut, panLeft, panRight, etc.
+  duration: number;
+  audioData?: string;       // base64 audio data (optional)
+}
+
 interface QueueStatus {
   total: number;
   completed: number;
@@ -354,6 +405,7 @@ const electronAPI: ElectronAPI = {
   saveAudioToProject: (projectId, sceneId, subtitleId, audioData) =>
     ipcRenderer.invoke('save-audio-to-project', projectId, sceneId, subtitleId, audioData),
   getProjectPath: (projectId) => ipcRenderer.invoke('get-project-path', projectId),
+  readStaticImage: (relativePath) => ipcRenderer.invoke('read-static-image', relativePath),
 
   // Script Analysis History
   loadLatestScriptAnalysis: (projectId) => ipcRenderer.invoke('load-latest-script-analysis', projectId),
@@ -364,6 +416,12 @@ const electronAPI: ElectronAPI = {
   encodeVideo: (options) => ipcRenderer.invoke('encode-video', options),
   encodeVideoDirect: (options) => ipcRenderer.invoke('encode-video-direct', options),
   cancelEncode: () => ipcRenderer.invoke('cancel-encode'),
+
+  // Python/MoviePy (부드러운 Ken Burns 효과)
+  checkPython: () => ipcRenderer.invoke('check-python'),
+  checkPythonDetailed: () => ipcRenderer.invoke('check-python-detailed'),
+  installPythonRequirements: () => ipcRenderer.invoke('install-python-requirements'),
+  encodeVideoMoviePy: (options) => ipcRenderer.invoke('encode-video-moviepy', options),
 
   // Queue Management
   getQueueStatus: () => ipcRenderer.invoke('get-queue-status'),

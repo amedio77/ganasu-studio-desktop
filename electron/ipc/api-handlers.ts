@@ -58,6 +58,7 @@ interface ImageGenResult {
 interface TTSOptions {
   stability?: number;
   similarity?: number;
+  style?: number;
   modelId?: string;
 }
 
@@ -852,12 +853,23 @@ ${scriptModeGuide}
       const characterInfo = options.characterDescription ? ` (Character: ${options.characterDescription})` : '';
       let contents: string | GeminiContentPart[];
 
-      // 참조 이미지 입력 확인
+      // 참조 이미지 입력 확인 및 사전 검증
       if (options.referenceImages) {
         logDebug('API', 'Reference images received', {
           count: options.referenceImages.length,
           previews: options.referenceImages.map((img, idx) => ({ idx, preview: img.substring(0, 50) }))
         });
+
+        // 파일 경로 형식 이미지 감지 (마이그레이션 필요)
+        const legacyPathImages = options.referenceImages.filter(
+          img => img.startsWith('/') && !img.startsWith('data:')
+        );
+        if (legacyPathImages.length > 0) {
+          logWarn('API', 'Legacy file path format detected in reference images', {
+            count: legacyPathImages.length,
+            paths: legacyPathImages
+          });
+        }
       }
 
       // 새로운 다중 참조 이미지 시스템 (referenceImages 배열)
@@ -868,30 +880,54 @@ ${scriptModeGuide}
           // 1. data:image/xxx;base64,xxx 형식
           const base64Match = imgData.match(/^data:([^;]+);base64,(.+)$/);
           if (base64Match) {
-            logDebug('API', 'Base64 image detected', { mimeType: base64Match[1] });
-            imageContents.push({ inlineData: { mimeType: base64Match[1], data: base64Match[2] } });
+            const mimeType = base64Match[1];
+
+            // SVG는 Gemini API에서 지원하지 않음 - 스킵
+            if (mimeType === 'image/svg+xml') {
+              logWarn('API', 'SVG image skipped (not supported by Gemini)', { mimeType });
+              continue;
+            }
+
+            logDebug('API', 'Base64 image detected', { mimeType });
+            imageContents.push({ inlineData: { mimeType, data: base64Match[2] } });
             continue;
           }
 
           // 2. 파일 경로 처리 (예: /image/paperbag-stickman.png)
+          // NOTE: 새로운 샘플 이미지는 base64로 저장됨. 이 코드는 이전 데이터 호환성용
           if (imgData.startsWith('/')) {
-            logDebug('API', 'File path detected', { path: imgData });
+            logDebug('API', 'File path detected (legacy format)', { path: imgData });
             try {
-              // 개발 모드: public 폴더, 프로덕션: resources 폴더
+              // 여러 경로 후보를 시도
               const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-              let imagePath: string;
+              const pathCandidates: string[] = [];
 
               if (isDev) {
-                // 개발 모드: public 폴더 기준
-                imagePath = path.join(process.cwd(), 'public', imgData);
+                // 개발 모드: 여러 경로 후보 시도
+                pathCandidates.push(
+                  path.join(app.getAppPath(), 'public', imgData),
+                  path.join(process.cwd(), 'public', imgData),
+                  path.join(__dirname, '../../public', imgData)
+                );
               } else {
-                // 프로덕션: resources 폴더 기준
-                imagePath = path.join(process.resourcesPath, 'public', imgData);
+                // 프로덕션: resources 폴더
+                pathCandidates.push(
+                  path.join(process.resourcesPath, 'public', imgData),
+                  path.join(app.getAppPath(), 'public', imgData)
+                );
               }
 
-              logDebug('API', 'Resolved file path', { imagePath });
+              logDebug('API', 'Trying path candidates', { candidates: pathCandidates });
 
-              if (fs.existsSync(imagePath)) {
+              let imagePath: string | null = null;
+              for (const candidate of pathCandidates) {
+                if (fs.existsSync(candidate)) {
+                  imagePath = candidate;
+                  break;
+                }
+              }
+
+              if (imagePath) {
                 const imageBuffer = fs.readFileSync(imagePath);
                 const ext = path.extname(imgData).toLowerCase();
                 const mimeType = ext === '.png' ? 'image/png'
@@ -900,10 +936,15 @@ ${scriptModeGuide}
                   : 'image/png';
                 const base64Data = imageBuffer.toString('base64');
 
-                logDebug('API', 'File loaded successfully', { mimeType, size: base64Data.length });
+                logDebug('API', 'File loaded successfully', { imagePath, mimeType, size: base64Data.length });
                 imageContents.push({ inlineData: { mimeType, data: base64Data } });
               } else {
-                logError('API', 'File not found', { imagePath });
+                // 파일을 찾을 수 없음 - 사용자에게 재추가 안내
+                logError('API', 'Reference image file not found - needs re-migration', {
+                  originalPath: imgData,
+                  triedPaths: pathCandidates,
+                  suggestion: '설정 > 참조 이미지에서 해당 캐릭터를 삭제하고 다시 추가해주세요.'
+                });
               }
             } catch (err) {
               logError('API', 'File read failed', { path: imgData, error: String(err) });
@@ -923,8 +964,16 @@ ${scriptModeGuide}
             { text: `Using these reference images for style and character consistency, generate: ${fullPrompt}` }
           ];
         } else {
-          logWarn('API', 'No valid reference images, sending text only');
-          contents = fullPrompt;
+          // 참조 이미지가 제공되었지만 모두 로드 실패한 경우 명확한 오류 반환
+          const providedCount = options.referenceImages?.length || 0;
+          logError('API', 'All reference images failed to load', {
+            providedCount,
+            message: '참조 이미지 로드 실패. 설정에서 캐릭터 이미지를 다시 추가해주세요.'
+          });
+          return {
+            success: false,
+            error: `참조 이미지 ${providedCount}개를 로드할 수 없습니다. 설정 > 참조 이미지에서 캐릭터를 삭제 후 다시 추가해주세요.`
+          };
         }
       }
       // 기존 단일 characterRef 지원 (하위 호환성)
@@ -939,6 +988,11 @@ ${scriptModeGuide}
         contents = fullPrompt;
       }
 
+      // aspectRatio 결정 (기본값: 16:9 YouTube 가로)
+      // 지원 비율: 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9
+      const aspectRatio = options.aspectRatio || '16:9';
+      logDebug('API', 'Image generation config', { aspectRatio, hasReferenceImages: !!options.referenceImages?.length });
+
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           const response = await client.models.generateContent({
@@ -946,6 +1000,9 @@ ${scriptModeGuide}
             contents,
             config: {
               responseModalities: [Modality.TEXT, Modality.IMAGE],
+              imageConfig: {
+                aspectRatio: aspectRatio,
+              }
             }
           });
 
@@ -1061,11 +1118,24 @@ ${scriptModeGuide}
         return { success: false, error: '선택된 목소리가 없습니다.' };
       }
 
+      // voiceId 유효성 검사 - ElevenLabs voice ID는 20자 이상의 영숫자
+      // 이름("Anna Kim" 등)이 잘못 저장된 경우 기본 음성으로 대체
+      const DEFAULT_VOICE_ID = 'uyVNoMrnUku1dZyVEXwD'; // 김서연 (여성)
+      const isValidVoiceId = /^[a-zA-Z0-9]{15,}$/.test(voiceId);
+      const actualVoiceId = isValidVoiceId ? voiceId : DEFAULT_VOICE_ID;
+
+      if (!isValidVoiceId) {
+        logWarn('TTS', 'Invalid voiceId detected, using default', {
+          invalidId: voiceId,
+          usingDefault: DEFAULT_VOICE_ID
+        });
+      }
+
       // 한국어 숫자 변환 (TTS 정확도 향상) - 완전한 변환 함수 사용
       const processedText = convertNumbersToKorean(text);
 
       // ElevenLabs API 호출
-      const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+      const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${actualVoiceId}`, {
         method: 'POST',
         headers: {
           'xi-api-key': apiKey,
@@ -1076,8 +1146,8 @@ ${scriptModeGuide}
           model_id: options?.modelId ?? 'eleven_multilingual_v2',
           voice_settings: {
             stability: options?.stability ?? 0.5,
-            similarity_boost: options?.similarity ?? 0.75,
-            style: 0.0,
+            similarity_boost: options?.similarity ?? 0.85,  // 0.75 → 0.85 음성 명확도 향상
+            style: options?.style ?? 0.2,                   // 0.0 → 0.2 자연스러운 억양
             use_speaker_boost: true
           }
         })

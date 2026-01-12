@@ -167,21 +167,21 @@ class RateLimiter {
 export class QueueService extends EventEmitter {
   private queue: QueueTask[] = [];
   private runningTasks = 0;
-  private maxConcurrent = 2;
+  private maxConcurrent = 10;  // Tier 2: 동시 10개
   private isPaused = false;
   private isCancelled = false;
 
-  // API별 Rate Limiter
+  // API별 Rate Limiter (Tier 2 설정)
   private rateLimiters = {
     gemini: new RateLimiter({
-      requestsPerMinute: 10,  // Gemini 무료 티어
-      requestsPerDay: 1500,
-      concurrentLimit: 2
+      requestsPerMinute: 20,  // Gemini Tier 2
+      requestsPerDay: 10000,
+      concurrentLimit: 10
     }),
     elevenlabs: new RateLimiter({
-      requestsPerMinute: 20,
-      requestsPerDay: 10000,
-      concurrentLimit: 3
+      requestsPerMinute: 30,
+      requestsPerDay: 15000,
+      concurrentLimit: 5
     })
   };
 

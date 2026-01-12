@@ -75,7 +75,7 @@ export function debugImageGenerationState(imageGeneration: ImageGenerationSettin
       cat.items.forEach((item, idx) => {
         const status = item.enabled !== false ? '✅' : '❌';
         const hasData = item.imageData ? '📷' : '⚠️없음';
-        console.log(`  ${status} [${idx}] ${item.name} - ${hasData} (strength: ${item.strength})`);
+        console.log(`  ${status} [${idx}] ${item.name} - ${hasData}`);
         if (item.imageData) {
           console.log(`      imageData: ${item.imageData.substring(0, 50)}...`);
         }
@@ -83,7 +83,6 @@ export function debugImageGenerationState(imageGeneration: ImageGenerationSettin
     }
   });
 
-  console.log(`%c전역 강도: ${refs.globalStrength}`, STYLES.info);
   console.log(`%c총 ${totalCount}개 이미지, ${enabledCount}개 활성화`,
     enabledCount > 0 ? STYLES.success : STYLES.warning
   );
@@ -91,7 +90,6 @@ export function debugImageGenerationState(imageGeneration: ImageGenerationSettin
   addLog('imageGenerationState', {
     totalCount,
     enabledCount,
-    globalStrength: refs.globalStrength,
     categories: categories.map(c => ({
       name: c.name,
       total: c.items.length,
