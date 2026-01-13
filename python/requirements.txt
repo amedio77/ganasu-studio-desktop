@@ -1,0 +1,11 @@
+# Ganasu Studio - Python Dependencies
+# 설치: pip install -r requirements.txt
+
+# MoviePy - 비디오 생성 및 편집
+moviepy>=1.0.3
+
+# Pillow (PIL) - 이미지 처리, LANCZOS 서브픽셀 보간
+Pillow>=9.0.0
+
+# NumPy - 수치 연산 (MoviePy 의존성)
+numpy>=1.21.0

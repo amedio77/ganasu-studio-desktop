@@ -44,6 +44,8 @@ tmpclaude-*/
 
 # Python embedded (downloaded separately)
 python-embedded/
+__pycache__/
+*.pyc
 
 # Claude Code local settings
 .claude/
