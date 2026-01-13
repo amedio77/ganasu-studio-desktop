@@ -307,8 +307,116 @@ function createApplicationMenu(): void {
       ]
     },
     {
-      label: '도움말',
+      label: `도움말 (v${app.getVersion()})`,
       submenu: [
+        {
+          label: '기본 사용법',
+          accelerator: 'F1',
+          click: () => {
+            dialog.showMessageBox(mainWindow!, {
+              type: 'info',
+              title: '기본 사용법',
+              message: 'Ganasu Studio 기본 사용법',
+              detail: `1. 프로젝트 생성
+   - 파일 > 새 프로젝트 (Ctrl+N)
+   - 프로젝트 이름 입력
+
+2. 스크립트 입력
+   - 좌측 스크립트 패널에 장면별 나레이션 입력
+   - 각 줄이 하나의 씬이 됨
+
+3. 이미지 생성
+   - 장면 선택 후 이미지 생성 버튼 클릭
+   - AI가 자동으로 이미지 생성
+
+4. 음성 생성
+   - TTS 버튼으로 나레이션 음성 생성
+   - ElevenLabs API 키 필요
+
+5. 영상 내보내기
+   - 파일 > 영상 내보내기 (Ctrl+E)
+   - MP4 형식으로 저장
+
+* 설정에서 API 키 입력 필요
+  - Gemini API 키 (이미지 생성)
+  - ElevenLabs API 키 (음성 합성)`
+            });
+          }
+        },
+        {
+          label: '사용자 스타일 만들기',
+          click: () => {
+            dialog.showMessageBox(mainWindow!, {
+              type: 'info',
+              title: '사용자 스타일 만들기',
+              message: '사용자 스타일 생성 가이드',
+              detail: `[설정 > 스타일 관리]에서 나만의 스타일을 만들 수 있습니다.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+1. 전체 스타일 (화풍) 만들기
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[+ 추가] 버튼 클릭 후 입력:
+
+• 이름: 스타일 이름 (예: 지브리풍)
+• 프롬프트: AI에게 전달할 스타일 지시
+• 기반 프리셋: 참고할 기본 스타일 (선택)
+• 태그: 검색용 키워드 (#애니메이션, #따뜻한)
+
+[예시 1] 지브리 스타일
+  이름: 지브리풍 배경
+  프롬프트: Studio Ghibli style, soft watercolor backgrounds, warm natural lighting, detailed nature scenery, peaceful atmosphere, hand-painted aesthetic
+
+[예시 2] 느와르 영화 스타일
+  이름: 느와르 시네마
+  프롬프트: Film noir style, high contrast black and white, dramatic shadows, 1940s atmosphere, venetian blind lighting, moody urban scenes
+
+[예시 3] 판타지 일러스트
+  이름: 에픽 판타지
+  프롬프트: Epic fantasy art, dramatic lighting, magical atmosphere, detailed medieval architecture, vibrant colors, digital painting style
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+2. 캐릭터 스타일 만들기
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+특정 캐릭터의 외모를 일관되게 유지:
+
+[예시 1] 주인공 캐릭터
+  이름: 민수 (주인공)
+  프롬프트: Korean male in his 30s, short black hair, gentle eyes, wearing casual blue shirt, warm friendly expression
+
+[예시 2] 역사 인물
+  이름: 세종대왕
+  프롬프트: King Sejong the Great, wise elderly Korean king, traditional royal hanbok, dignified posture, scholarly appearance, Joseon dynasty style
+
+[예시 3] 만화 캐릭터
+  이름: 히어로 주인공
+  프롬프트: Anime hero character, spiky black hair, determined expression, red cape, athletic build, dynamic pose
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+3. 스마트 생성 (AI 추천)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[스마트 생성] 버튼 클릭 후:
+자연어로 원하는 스타일 설명 입력
+
+예: "90년대 일본 애니메이션 느낌으로,
+    선이 굵고 색감이 진한 스타일"
+
+→ AI가 적절한 프롬프트를 자동 생성
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+4. 스타일 활용 팁
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+• 프롬프트는 영어로 작성하면 더 정확함
+• 구체적인 설명이 좋은 결과를 냄
+• 여러 스타일을 만들어두고 전환하며 사용
+• JSON으로 내보내기/가져오기 가능`
+            });
+          }
+        },
+        { type: 'separator' },
         {
           label: 'Ganasu Studio 정보',
           click: () => {
@@ -333,7 +441,7 @@ function createApplicationMenu(): void {
         {
           label: 'GitHub 페이지',
           click: () => {
-            shell.openExternal('https://github.com/ganasu-studio');
+            shell.openExternal('https://github.com/amedio77/ganasu-studio-desktop');
           }
         }
       ]
