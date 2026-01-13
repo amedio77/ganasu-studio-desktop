@@ -521,6 +521,49 @@ export interface ElectronAPI {
   onProgress(callback: (info: ProgressInfo | EncodeProgressInfo) => void): () => void;
   onQueueUpdate(callback: (status: unknown) => void): () => void;
   onError(callback: (error: { message: string; type?: string; details?: unknown }) => void): () => void;
+
+  // 자동 업데이트
+  checkForUpdates(): Promise<{ updateInfo?: { version: string } } | null>;
+  downloadUpdate(): Promise<boolean>;
+  installUpdate(): Promise<void>;
+  getVersion(): Promise<string>;
+  onUpdateStatus(callback: (status: UpdateStatus) => void): () => void;
+
+  // 인증 (비밀번호 보호)
+  authInit(): Promise<AuthInitResult>;
+  authVerify(password: string): Promise<AuthResult>;
+  authCheck(): Promise<{ isAuthenticated: boolean }>;
+  authExit(): Promise<void>;
+}
+
+// ===== 자동 업데이트 타입 =====
+
+export interface UpdateStatus {
+  status: 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
+  info?: {
+    version: string;
+    releaseNotes?: string;
+  };
+  progress?: {
+    percent: number;
+    bytesPerSecond: number;
+  };
+  error?: string;
+}
+
+// ===== 인증 타입 =====
+
+export interface AuthInitResult {
+  success: boolean;
+  error?: 'no_internet' | 'fetch_failed' | 'version_mismatch';
+  minVersion?: string;
+  currentVersion?: string;
+}
+
+export interface AuthResult {
+  success: boolean;
+  error?: string;
+  attemptsLeft?: number;
 }
 
 // ===== Window 타입 확장 =====

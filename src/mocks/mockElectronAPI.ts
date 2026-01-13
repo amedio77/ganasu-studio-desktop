@@ -841,6 +841,52 @@ JSON 형식으로 출력: { name, globalStyle: {base, additionalPrompt}, charact
     errorCallback = callback;
     return () => { errorCallback = null; };
   },
+
+  // === Auto Update (Mock) ===
+  async checkForUpdates() {
+    console.log('[Mock] Check for updates (web mode - skipped)');
+    return null;
+  },
+
+  async downloadUpdate() {
+    console.log('[Mock] Download update (web mode - skipped)');
+    return false;
+  },
+
+  async installUpdate() {
+    console.log('[Mock] Install update (web mode - skipped)');
+  },
+
+  async getVersion() {
+    return '1.0.0-web';
+  },
+
+  onUpdateStatus(callback) {
+    console.log('[Mock] Update status listener registered');
+    return () => {};
+  },
+
+  // === Authentication (Mock) ===
+  async authInit() {
+    // 웹 테스트 환경에서는 항상 성공
+    return { success: true };
+  },
+
+  async authVerify(password: string) {
+    // 웹 테스트 환경에서는 5005로 고정
+    if (password === '5005') {
+      return { success: true };
+    }
+    return { success: false, error: '비밀번호가 올바르지 않습니다.', attemptsLeft: 2 };
+  },
+
+  async authCheck() {
+    return { isAuthenticated: false };
+  },
+
+  async authExit() {
+    console.log('[Mock] App exit requested');
+  },
 };
 
 /**

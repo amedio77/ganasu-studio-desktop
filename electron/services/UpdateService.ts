@@ -72,6 +72,17 @@ export class UpdateService {
     autoUpdater.on('update-not-available', (info: UpdateInfo) => {
       console.log('[Update] No updates available');
       this.sendStatusToWindow({ status: 'not-available', info });
+
+      // 사용자에게 최신 버전임을 알림
+      if (this.mainWindow) {
+        dialog.showMessageBox(this.mainWindow, {
+          type: 'info',
+          title: '업데이트 확인',
+          message: '최신 버전입니다',
+          detail: `현재 v${info.version}은(는) 최신 버전입니다.`,
+          buttons: ['확인']
+        });
+      }
     });
 
     autoUpdater.on('download-progress', (progress: ProgressInfo) => {
@@ -155,6 +166,16 @@ export class UpdateService {
   async checkForUpdates(): Promise<UpdateCheckResult | null> {
     if (this.isDevMode) {
       console.log('[Update] Skipping update check in dev mode');
+      // 개발 모드에서도 사용자에게 알림
+      if (this.mainWindow) {
+        dialog.showMessageBox(this.mainWindow, {
+          type: 'info',
+          title: '업데이트 확인',
+          message: '개발 모드',
+          detail: '개발 모드에서는 업데이트 확인이 비활성화됩니다.\n배포 버전에서 업데이트를 확인할 수 있습니다.',
+          buttons: ['확인']
+        });
+      }
       return null;
     }
 
@@ -162,6 +183,16 @@ export class UpdateService {
       return await autoUpdater.checkForUpdates();
     } catch (error) {
       console.error('[Update] Check failed:', error);
+      // 에러 발생 시 사용자에게 알림
+      if (this.mainWindow) {
+        dialog.showMessageBox(this.mainWindow, {
+          type: 'error',
+          title: '업데이트 확인 실패',
+          message: '업데이트를 확인할 수 없습니다',
+          detail: `오류: ${error instanceof Error ? error.message : '알 수 없는 오류'}\n\n인터넷 연결을 확인하거나 나중에 다시 시도하세요.`,
+          buttons: ['확인']
+        });
+      }
       return null;
     }
   }

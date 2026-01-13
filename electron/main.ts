@@ -19,6 +19,7 @@ import { FFmpegService } from './services/FFmpegService';
 import { ProjectService } from './services/ProjectService';
 import { QueueService } from './services/QueueService';
 import { UpdateService } from './services/UpdateService';
+import { AuthService } from './services/AuthService';
 
 // IPC Handlers
 import { registerApiHandlers } from './ipc/api-handlers';
@@ -39,6 +40,7 @@ const ffmpegService = new FFmpegService();
 const projectService = new ProjectService();
 const queueService = new QueueService();
 let updateService: UpdateService;
+const authService = new AuthService();
 
 // ==================== 개발/프로덕션 경로 ====================
 
@@ -561,6 +563,7 @@ app.whenReady().then(() => {
   updateService = new UpdateService(isDev);
   if (mainWindow) {
     updateService.setMainWindow(mainWindow);
+    authService.setMainWindow(mainWindow);
   }
 
   // 프로덕션 모드에서 자동 업데이트 확인 (앱 시작 10초 후)

@@ -52,6 +52,7 @@ import StepRegeneration from './components/StepRegeneration';
 import { StyleImportModal } from './components/StyleImportModal';
 import { BatchEffectsPanel } from './components/BatchEffectsPanel';
 import { ImageLightbox } from './components/ImageLightbox';
+import { PasswordModal } from './components/PasswordModal';
 
 // 스크립트 분석 결과 씬 타입
 type AnalysisScene = NonNullable<ScriptAnalysisResult['scenes']>[number];
@@ -84,6 +85,9 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 // ===== 메인 앱 컴포넌트 =====
 
 export default function App() {
+  // === 인증 상태 ===
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
   // === 초기화 상태 ===
   const [isLoading, setIsLoading] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
@@ -1547,6 +1551,11 @@ export default function App() {
         onDeleteProject={deleteProject}
       />
     );
+  }
+
+  // === 비밀번호 인증 ===
+  if (!isAuthenticated) {
+    return <PasswordModal onSuccess={() => setIsAuthenticated(true)} />;
   }
 
   // === 메인 레이아웃 ===

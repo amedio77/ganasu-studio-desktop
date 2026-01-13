@@ -38,6 +38,12 @@ test-*.png
 # Temp
 *.tmp
 temp/
+temp-download/
+test-output/
+tmpclaude-*/
+
+# Python embedded (downloaded separately)
+python-embedded/
 
 # Claude Code local settings
 .claude/

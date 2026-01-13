@@ -138,6 +138,12 @@ export interface ElectronAPI {
   installUpdate: () => Promise<void>;
   getVersion: () => Promise<string>;
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+
+  // Authentication
+  authInit: () => Promise<AuthInitResult>;
+  authVerify: (password: string) => Promise<AuthResult>;
+  authCheck: () => Promise<{ isAuthenticated: boolean }>;
+  authExit: () => Promise<void>;
 }
 
 interface UpdateStatus {
@@ -151,6 +157,19 @@ interface UpdateStatus {
     bytesPerSecond: number;
   };
   error?: string;
+}
+
+interface AuthInitResult {
+  success: boolean;
+  error?: 'no_internet' | 'fetch_failed' | 'version_mismatch';
+  minVersion?: string;
+  currentVersion?: string;
+}
+
+interface AuthResult {
+  success: boolean;
+  error?: string;
+  attemptsLeft?: number;
 }
 
 // ==================== 타입 선언 ====================
@@ -477,7 +496,13 @@ const electronAPI: ElectronAPI = {
     const handler = (_: IpcRendererEvent, status: UpdateStatus) => callback(status);
     ipcRenderer.on('update:status', handler);
     return () => ipcRenderer.removeListener('update:status', handler);
-  }
+  },
+
+  // Authentication
+  authInit: () => ipcRenderer.invoke('auth:init'),
+  authVerify: (password) => ipcRenderer.invoke('auth:verify', password),
+  authCheck: () => ipcRenderer.invoke('auth:check'),
+  authExit: () => ipcRenderer.invoke('auth:exit')
 };
 
 // Context Bridge로 안전하게 노출
