@@ -20,12 +20,208 @@ interface ErrorInfo {
   detail?: string;
 }
 
+// 인라인 스타일 정의
+const styles = {
+  overlay: {
+    position: 'fixed' as const,
+    inset: 0,
+    backgroundColor: '#020617', // slate-950
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 50,
+  },
+  modal: {
+    backgroundColor: '#0f172a', // slate-900
+    borderRadius: '12px',
+    padding: '32px',
+    width: '100%',
+    maxWidth: '400px',
+    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+    border: '1px solid #334155', // slate-700
+  },
+  header: {
+    display: 'flex',
+    flexDirection: 'column' as const,
+    alignItems: 'center',
+    marginBottom: '24px',
+  },
+  iconContainer: {
+    width: '64px',
+    height: '64px',
+    backgroundColor: '#2563eb', // blue-600
+    borderRadius: '50%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: '16px',
+  },
+  title: {
+    fontSize: '24px',
+    fontWeight: 'bold',
+    color: '#ffffff',
+    margin: 0,
+  },
+  subtitle: {
+    color: '#94a3b8', // slate-400
+    fontSize: '14px',
+    marginTop: '4px',
+  },
+  loadingContainer: {
+    display: 'flex',
+    flexDirection: 'column' as const,
+    alignItems: 'center',
+    padding: '32px 0',
+  },
+  spinner: {
+    color: '#3b82f6', // blue-500
+    animation: 'spin 1s linear infinite',
+    marginBottom: '16px',
+  },
+  errorContainer: {
+    display: 'flex',
+    flexDirection: 'column' as const,
+    alignItems: 'center',
+    padding: '24px 0',
+  },
+  errorTitle: {
+    fontSize: '20px',
+    fontWeight: 600,
+    color: '#ffffff',
+    marginTop: '16px',
+    textAlign: 'center' as const,
+  },
+  errorDetail: {
+    color: '#94a3b8', // slate-400
+    fontSize: '14px',
+    marginTop: '8px',
+    textAlign: 'center' as const,
+    whiteSpace: 'pre-line' as const,
+  },
+  exitButton: {
+    marginTop: '24px',
+    padding: '8px 24px',
+    backgroundColor: '#334155', // slate-700
+    color: '#ffffff',
+    border: 'none',
+    borderRadius: '8px',
+    cursor: 'pointer',
+    fontSize: '14px',
+    transition: 'background-color 0.2s',
+  },
+  errorBox: {
+    marginBottom: '16px',
+    padding: '12px',
+    backgroundColor: 'rgba(127, 29, 29, 0.3)', // red-900/30
+    border: '1px solid #b91c1c', // red-700
+    borderRadius: '8px',
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '8px',
+  },
+  errorBoxIcon: {
+    color: '#f87171', // red-400
+    flexShrink: 0,
+    marginTop: '2px',
+  },
+  errorBoxMessage: {
+    color: '#f87171', // red-400
+    fontSize: '14px',
+    fontWeight: 500,
+    margin: 0,
+  },
+  errorBoxDetail: {
+    color: 'rgba(248, 113, 113, 0.7)', // red-400/70
+    fontSize: '12px',
+    margin: '4px 0 0 0',
+  },
+  inputContainer: {
+    marginBottom: '24px',
+  },
+  input: {
+    width: '100%',
+    padding: '12px 16px',
+    backgroundColor: '#1e293b', // slate-800
+    border: '1px solid #475569', // slate-600
+    borderRadius: '8px',
+    color: '#ffffff',
+    textAlign: 'center' as const,
+    fontSize: '18px',
+    letterSpacing: '0.1em',
+    outline: 'none',
+    boxSizing: 'border-box' as const,
+  },
+  attemptsText: {
+    textAlign: 'center' as const,
+    color: '#64748b', // slate-500
+    fontSize: '14px',
+    marginBottom: '16px',
+  },
+  buttonContainer: {
+    display: 'flex',
+    gap: '12px',
+  },
+  button: {
+    flex: 1,
+    padding: '12px 16px',
+    border: 'none',
+    borderRadius: '8px',
+    cursor: 'pointer',
+    fontSize: '14px',
+    fontWeight: 500,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '8px',
+    transition: 'background-color 0.2s',
+  },
+  secondaryButton: {
+    backgroundColor: '#334155', // slate-700
+    color: '#ffffff',
+  },
+  primaryButton: {
+    backgroundColor: '#2563eb', // blue-600
+    color: '#ffffff',
+  },
+  disabledButton: {
+    opacity: 0.5,
+    cursor: 'not-allowed',
+  },
+};
+
+// 스핀 애니메이션을 위한 CSS keyframes 주입
+const injectStyles = () => {
+  if (typeof document !== 'undefined' && !document.getElementById('password-modal-styles')) {
+    const styleSheet = document.createElement('style');
+    styleSheet.id = 'password-modal-styles';
+    styleSheet.textContent = `
+      @keyframes spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      .password-input:focus {
+        border-color: #3b82f6 !important;
+        box-shadow: 0 0 0 1px #3b82f6;
+      }
+      .password-btn:hover:not(:disabled) {
+        filter: brightness(1.1);
+      }
+    `;
+    document.head.appendChild(styleSheet);
+  }
+};
+
 export const PasswordModal: React.FC<PasswordModalProps> = ({ onSuccess }) => {
   const [password, setPassword] = useState('');
   const [authState, setAuthState] = useState<AuthState>('initializing');
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [attemptsLeft, setAttemptsLeft] = useState(3);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // 스타일 주입
+  useEffect(() => {
+    injectStyles();
+  }, []);
 
   // 초기화: 인터넷 연결 및 비밀번호 설정 확인
   useEffect(() => {
@@ -135,47 +331,46 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({ onSuccess }) => {
   const getErrorIcon = () => {
     switch (error?.type) {
       case 'no_internet':
-        return <WifiOff size={48} className="text-red-400" />;
+        return <WifiOff size={48} style={{ color: '#f87171' }} />;
       case 'version_mismatch':
-        return <AlertTriangle size={48} className="text-yellow-400" />;
+        return <AlertTriangle size={48} style={{ color: '#fbbf24' }} />;
       default:
-        return <AlertCircle size={48} className="text-red-400" />;
+        return <AlertCircle size={48} style={{ color: '#f87171' }} />;
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950 flex items-center justify-center z-50">
-      <div className="bg-slate-900 rounded-xl p-8 w-full max-w-md shadow-2xl border border-slate-700">
+    <div style={styles.overlay}>
+      <div style={styles.modal}>
         {/* 헤더 */}
-        <div className="flex flex-col items-center mb-6">
-          <div className="w-16 h-16 bg-blue-600 rounded-full flex items-center justify-center mb-4">
-            <Lock size={32} className="text-white" />
+        <div style={styles.header}>
+          <div style={styles.iconContainer}>
+            <Lock size={32} color="#ffffff" />
           </div>
-          <h1 className="text-2xl font-bold text-white">Ganasu Studio</h1>
-          <p className="text-slate-400 text-sm mt-1">비밀번호를 입력하세요</p>
+          <h1 style={styles.title}>Ganasu Studio</h1>
+          <p style={styles.subtitle}>비밀번호를 입력하세요</p>
         </div>
 
         {/* 초기화 중 */}
         {authState === 'initializing' && (
-          <div className="flex flex-col items-center py-8">
-            <Loader2 size={32} className="text-blue-500 animate-spin mb-4" />
-            <p className="text-slate-400">연결 확인 중...</p>
+          <div style={styles.loadingContainer}>
+            <Loader2 size={32} style={styles.spinner} />
+            <p style={{ color: '#94a3b8' }}>연결 확인 중...</p>
           </div>
         )}
 
         {/* 에러 상태 */}
         {authState === 'error' && error && (
-          <div className="flex flex-col items-center py-6">
+          <div style={styles.errorContainer}>
             {getErrorIcon()}
-            <h2 className="text-xl font-semibold text-white mt-4">{error.message}</h2>
+            <h2 style={styles.errorTitle}>{error.message}</h2>
             {error.detail && (
-              <p className="text-slate-400 text-sm mt-2 text-center whitespace-pre-line">
-                {error.detail}
-              </p>
+              <p style={styles.errorDetail}>{error.detail}</p>
             )}
             <button
               onClick={handleExit}
-              className="mt-6 px-6 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors"
+              style={styles.exitButton}
+              className="password-btn"
             >
               종료
             </button>
@@ -187,17 +382,17 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({ onSuccess }) => {
           <form onSubmit={handleSubmit}>
             {/* 에러 메시지 */}
             {error && error.type === 'wrong_password' && (
-              <div className="mb-4 p-3 bg-red-900/30 border border-red-700 rounded-lg flex items-start gap-2">
-                <AlertCircle size={18} className="text-red-400 mt-0.5 flex-shrink-0" />
+              <div style={styles.errorBox}>
+                <AlertCircle size={18} style={styles.errorBoxIcon} />
                 <div>
-                  <p className="text-red-400 text-sm font-medium">{error.message}</p>
-                  <p className="text-red-400/70 text-xs">{error.detail}</p>
+                  <p style={styles.errorBoxMessage}>{error.message}</p>
+                  <p style={styles.errorBoxDetail}>{error.detail}</p>
                 </div>
               </div>
             )}
 
             {/* 입력 필드 */}
-            <div className="mb-6">
+            <div style={styles.inputContainer}>
               <input
                 ref={inputRef}
                 type="password"
@@ -205,36 +400,50 @@ export const PasswordModal: React.FC<PasswordModalProps> = ({ onSuccess }) => {
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="비밀번호"
                 disabled={authState === 'verifying'}
-                className="w-full px-4 py-3 bg-slate-800 border border-slate-600 rounded-lg text-white text-center text-lg tracking-widest placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 disabled:opacity-50"
+                style={{
+                  ...styles.input,
+                  ...(authState === 'verifying' ? styles.disabledButton : {}),
+                }}
+                className="password-input"
                 autoFocus
               />
             </div>
 
             {/* 남은 시도 횟수 */}
             {attemptsLeft < 3 && (
-              <p className="text-center text-slate-500 text-sm mb-4">
+              <p style={styles.attemptsText}>
                 남은 시도 횟수: {attemptsLeft}회
               </p>
             )}
 
             {/* 버튼 */}
-            <div className="flex gap-3">
+            <div style={styles.buttonContainer}>
               <button
                 type="button"
                 onClick={handleExit}
                 disabled={authState === 'verifying'}
-                className="flex-1 px-4 py-3 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors disabled:opacity-50"
+                style={{
+                  ...styles.button,
+                  ...styles.secondaryButton,
+                  ...(authState === 'verifying' ? styles.disabledButton : {}),
+                }}
+                className="password-btn"
               >
                 종료
               </button>
               <button
                 type="submit"
                 disabled={!password.trim() || authState === 'verifying'}
-                className="flex-1 px-4 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                style={{
+                  ...styles.button,
+                  ...styles.primaryButton,
+                  ...(!password.trim() || authState === 'verifying' ? styles.disabledButton : {}),
+                }}
+                className="password-btn"
               >
                 {authState === 'verifying' ? (
                   <>
-                    <Loader2 size={18} className="animate-spin" />
+                    <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} />
                     확인 중...
                   </>
                 ) : (

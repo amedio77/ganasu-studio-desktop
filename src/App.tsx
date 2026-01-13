@@ -1541,6 +1541,11 @@ export default function App() {
     );
   }
 
+  // === 비밀번호 인증 (가장 먼저 확인) ===
+  if (!isAuthenticated) {
+    return <PasswordModal onSuccess={() => setIsAuthenticated(true)} />;
+  }
+
   // === 프로젝트 매니저 화면 ===
   if (showProjectManager) {
     return (
@@ -1551,11 +1556,6 @@ export default function App() {
         onDeleteProject={deleteProject}
       />
     );
-  }
-
-  // === 비밀번호 인증 ===
-  if (!isAuthenticated) {
-    return <PasswordModal onSuccess={() => setIsAuthenticated(true)} />;
   }
 
   // === 메인 레이아웃 ===

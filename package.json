@@ -66,6 +66,10 @@
         "to": "resources/"
       },
       {
+        "from": "auth/",
+        "to": "auth/"
+      },
+      {
         "from": "python/",
         "to": "python/",
         "filter": [

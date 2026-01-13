@@ -10,6 +10,8 @@
 import { BrowserWindow, ipcMain, dialog, app } from 'electron';
 import * as crypto from 'crypto';
 import * as https from 'https';
+import * as fs from 'fs';
+import * as path from 'path';
 import { logInfo, logError, logWarn } from '../utils/logger';
 
 export interface PasswordConfig {
@@ -75,7 +77,44 @@ export class AuthService {
   }
 
   /**
-   * GitHub에서 비밀번호 설정 fetch
+   * 로컬 password.json 파일 경로 반환
+   */
+  private getLocalPasswordPath(): string {
+    // 개발 환경: 프로젝트 루트의 auth/password.json
+    // 프로덕션 환경: resources/auth/password.json
+    const isDev = !app.isPackaged;
+    if (isDev) {
+      return path.join(app.getAppPath(), 'auth', 'password.json');
+    }
+    return path.join(process.resourcesPath, 'auth', 'password.json');
+  }
+
+  /**
+   * 로컬 파일에서 비밀번호 설정 로드
+   */
+  private loadLocalPasswordConfig(): PasswordConfig | null {
+    try {
+      const localPath = this.getLocalPasswordPath();
+      logInfo('Auth', 'Trying local password config', { path: localPath });
+
+      if (fs.existsSync(localPath)) {
+        const data = fs.readFileSync(localPath, 'utf-8');
+        const config = JSON.parse(data) as PasswordConfig;
+        logInfo('Auth', 'Password config loaded from local file', { version: config.version });
+        this.passwordConfig = config;
+        return config;
+      }
+
+      logWarn('Auth', 'Local password config not found', { path: localPath });
+      return null;
+    } catch (e) {
+      logError('Auth', 'Failed to load local password config', { error: String(e) });
+      return null;
+    }
+  }
+
+  /**
+   * GitHub에서 비밀번호 설정 fetch (실패 시 로컬 fallback)
    */
   async fetchPasswordConfig(): Promise<PasswordConfig | null> {
     return new Promise((resolve) => {
@@ -87,8 +126,9 @@ export class AuthService {
         }
       }, (res) => {
         if (res.statusCode !== 200) {
-          logError('Auth', `Failed to fetch password config: HTTP ${res.statusCode}`);
-          resolve(null);
+          logWarn('Auth', `GitHub fetch failed: HTTP ${res.statusCode}, trying local fallback`);
+          const localConfig = this.loadLocalPasswordConfig();
+          resolve(localConfig);
           return;
         }
 
@@ -100,25 +140,28 @@ export class AuthService {
         res.on('end', () => {
           try {
             const config = JSON.parse(data) as PasswordConfig;
-            logInfo('Auth', 'Password config fetched successfully', { version: config.version });
+            logInfo('Auth', 'Password config fetched from GitHub', { version: config.version });
             this.passwordConfig = config;
             resolve(config);
           } catch (e) {
-            logError('Auth', 'Failed to parse password config', { error: String(e) });
-            resolve(null);
+            logError('Auth', 'Failed to parse GitHub config, trying local fallback', { error: String(e) });
+            const localConfig = this.loadLocalPasswordConfig();
+            resolve(localConfig);
           }
         });
       });
 
       req.on('error', (e) => {
-        logError('Auth', 'Network error fetching password config', { error: e.message });
-        resolve(null);
+        logWarn('Auth', 'Network error, trying local fallback', { error: e.message });
+        const localConfig = this.loadLocalPasswordConfig();
+        resolve(localConfig);
       });
 
       req.on('timeout', () => {
         req.destroy();
-        logError('Auth', 'Timeout fetching password config');
-        resolve(null);
+        logWarn('Auth', 'GitHub timeout, trying local fallback');
+        const localConfig = this.loadLocalPasswordConfig();
+        resolve(localConfig);
       });
     });
   }
