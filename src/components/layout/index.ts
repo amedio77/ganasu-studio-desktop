@@ -8,4 +8,4 @@ export { ActionBar } from './ActionBar';
 export { ScriptPanel } from './panels/ScriptPanel';
 export { StylePanel } from './panels/StylePanel';
 export { ReferencesPanel } from './panels/ReferencesPanel';
-export { SettingsPanel2 } from './panels/SettingsPanel2';
+// SettingsPanel2 제거됨 (Phase 4) - SettingsPanel > 제작 탭으로 통합

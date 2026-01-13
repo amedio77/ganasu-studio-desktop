@@ -964,16 +964,14 @@ ${scriptModeGuide}
             { text: `Using these reference images for style and character consistency, generate: ${fullPrompt}` }
           ];
         } else {
-          // 참조 이미지가 제공되었지만 모두 로드 실패한 경우 명확한 오류 반환
+          // 참조 이미지가 제공되었지만 모두 로드 실패한 경우 - 경고만 표시하고 계속 진행
           const providedCount = options.referenceImages?.length || 0;
-          logError('API', 'All reference images failed to load', {
+          logWarn('API', 'All reference images failed to load, continuing without references', {
             providedCount,
-            message: '참조 이미지 로드 실패. 설정에서 캐릭터 이미지를 다시 추가해주세요.'
+            message: '참조 이미지 로드 실패. 참조 없이 이미지를 생성합니다.'
           });
-          return {
-            success: false,
-            error: `참조 이미지 ${providedCount}개를 로드할 수 없습니다. 설정 > 참조 이미지에서 캐릭터를 삭제 후 다시 추가해주세요.`
-          };
+          // 참조 이미지 없이 텍스트 프롬프트만으로 진행
+          contents = fullPrompt;
         }
       }
       // 기존 단일 characterRef 지원 (하위 호환성)
@@ -1255,19 +1253,360 @@ ${scriptModeGuide}
    * API 키 검증
    */
   ipcMain.handle('validate-api-key', async (_, type: 'gemini' | 'elevenlabs', apiKey: string): Promise<boolean> => {
+    // 키 정제: 앞뒤 공백 제거
+    const cleanKey = (apiKey || '').trim();
+
+    logInfo('API', `Validating ${type} API key`, {
+      keyLength: cleanKey.length,
+      keyPrefix: cleanKey.substring(0, 10),
+      keySuffix: cleanKey.substring(cleanKey.length - 5),
+      // 전체 키 확인 (디버그용 - 나중에 제거)
+      fullKey: cleanKey
+    });
+
+    if (!cleanKey) {
+      logWarn('API', 'Empty API key provided');
+      return false;
+    }
+
     try {
       if (type === 'gemini') {
-        const client = new GoogleGenAI({ apiKey });
-        await client.models.list();
-        return true;
+        // REST API로 직접 검증 (SDK 대신 - Electron 환경 호환성)
+        const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+
+        logDebug('API', 'Sending Gemini validation request', { url, keyUsed: cleanKey });
+
+        const response = await fetch(`${url}?key=${encodeURIComponent(cleanKey)}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            contents: [{
+              parts: [{ text: 'test' }]
+            }]
+          })
+        });
+
+        const responseText = await response.text();
+        logDebug('API', 'Gemini validation response', {
+          status: response.status,
+          ok: response.ok,
+          responsePreview: responseText.substring(0, 200)
+        });
+
+        if (response.ok) {
+          logInfo('API', 'Gemini API key is valid');
+          return true;
+        } else {
+          // 상세 오류 분석
+          try {
+            const errorData = JSON.parse(responseText);
+            const errorMessage = errorData?.error?.message || 'Unknown error';
+            logError('API', 'Gemini API validation failed', {
+              status: response.status,
+              errorMessage,
+              fullError: errorData
+            });
+          } catch {
+            logError('API', 'Gemini API validation failed (non-JSON response)', {
+              status: response.status,
+              response: responseText.substring(0, 500)
+            });
+          }
+          return false;
+        }
       } else {
         const response = await fetch('https://api.elevenlabs.io/v1/user', {
           headers: { 'xi-api-key': apiKey }
         });
+        logInfo('API', `ElevenLabs validation result: ${response.ok}`, { status: response.status });
         return response.ok;
       }
-    } catch {
+    } catch (error) {
+      logError('API', 'API key validation failed with exception', {
+        type,
+        error: error instanceof Error ? error.message : error,
+        stack: error instanceof Error ? error.stack : undefined
+      });
       return false;
     }
   });
+
+  /**
+   * 스타일 파싱 (Phase 7: 스마트 스타일 입력)
+   * 자연어 또는 이미지를 분석하여 구조화된 스타일로 변환
+   */
+  ipcMain.handle('parse-style', async (
+    _,
+    request: {
+      type: 'text' | 'image';
+      content: string;
+      imageData?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    result?: {
+      name: string;
+      globalStyle: { base: string | null; additionalPrompt: string };
+      characterStyle: { base: string; additionalPrompt: string };
+      constraints: { noText: boolean; singleCut: boolean; fullFrame: boolean };
+      confidence: number;
+      reasoning: string;
+    };
+    error?: string;
+  }> => {
+    try {
+      const apiKey = store.get('geminiApiKey') as string;
+      if (!apiKey) {
+        return { success: false, error: 'Gemini API key not configured' };
+      }
+
+      const client = new GoogleGenAI({ apiKey });
+      logInfo('API', 'Parsing style', { type: request.type });
+
+      let prompt: string;
+      let parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
+
+      if (request.type === 'text') {
+        // 자연어 파싱 프롬프트
+        prompt = buildTextParserPrompt(request.content);
+        parts = [{ text: prompt }];
+      } else {
+        // 이미지 분석 프롬프트
+        prompt = buildVisionParserPrompt(request.content);
+
+        if (!request.imageData) {
+          return { success: false, error: 'Image data is required for image parsing' };
+        }
+
+        // Base64 데이터에서 헤더 제거
+        const base64Data = request.imageData.replace(/^data:image\/\w+;base64,/, '');
+
+        parts = [
+          { text: prompt },
+          {
+            inlineData: {
+              mimeType: 'image/jpeg',
+              data: base64Data
+            }
+          }
+        ];
+      }
+
+      const response = await client.models.generateContent({
+        model: request.type === 'image' ? 'gemini-2.5-flash' : 'gemini-2.5-flash',
+        contents: [{ role: 'user', parts }]
+      });
+
+      const responseText = response.text || '';
+      logDebug('API', 'Style parsing response', { responseText: responseText.slice(0, 500) });
+
+      // JSON 추출 및 파싱
+      const parsed = extractStyleJson(responseText);
+      if (!parsed) {
+        return { success: false, error: 'Failed to parse style from response' };
+      }
+
+      // 결과 정규화
+      const result = normalizeStyleResult(parsed);
+
+      logInfo('API', 'Style parsed successfully', {
+        name: result.name,
+        globalBase: result.globalStyle.base,
+        characterBase: result.characterStyle.base,
+        confidence: result.confidence
+      });
+
+      return { success: true, result };
+
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('API', 'Style parsing failed', { error: errorMsg });
+      return { success: false, error: errorMsg || 'Unknown error' };
+    }
+  });
+}
+
+// ==================== 스타일 파싱 헬퍼 함수 ====================
+
+/**
+ * 자연어 스타일 파싱 프롬프트 생성
+ */
+function buildTextParserPrompt(userInput: string): string {
+  return `당신은 이미지 생성 스타일 분석 전문가입니다.
+사용자의 스타일 설명을 분석하여 구조화된 JSON으로 변환하세요.
+
+## 사용 가능한 전체 스타일 (화풍)
+- cinematic: 시네마틱 (영화 같은 시네마틱 스타일)
+- ghibli: 지브리 (스튜디오 지브리 애니메이션)
+- pixar: 픽사 (픽사 3D 애니메이션)
+- watercolor: 수채화 (수채화 스타일)
+- minimal: 미니멀 (미니멀 플랫 디자인)
+- webtoon: 웹툰 (한국 웹툰 스타일)
+- retro: 레트로 (레트로/픽셀아트)
+- realistic: 실사 (실사/포토리얼리스틱)
+
+## 사용 가능한 캐릭터 스타일
+- stickman: 스틱맨 (하얀 스틱맨)
+- paperbag: 페이퍼백 (종이봉투 머리 스틱맨)
+- cat: 고양이 (폴리곤 고양이)
+- tiger: 백호 (王 마크 백호)
+- fox: 여우가면 (여우가면 소녀)
+- none: 없음 (캐릭터 참조 없음)
+
+---
+
+## 입력
+"${userInput}"
+
+---
+
+## 출력 형식 (JSON)
+\`\`\`json
+{
+  "name": "스타일 이름 (한글, 간결하게 2-6글자)",
+  "globalStyle": {
+    "base": "가장 가까운 프리셋 ID 또는 null",
+    "additionalPrompt": "추가 프롬프트 (영어, 상세하게, 분위기/조명/색감 포함)"
+  },
+  "characterStyle": {
+    "base": "가장 가까운 프리셋 ID 또는 'none'",
+    "additionalPrompt": "추가 프롬프트 (영어, 캐릭터 특징)"
+  },
+  "constraints": {
+    "noText": true,
+    "singleCut": true,
+    "fullFrame": true
+  },
+  "confidence": 0.0-1.0,
+  "reasoning": "판단 근거 (한글, 1-2문장)"
+}
+\`\`\`
+
+## 규칙
+1. globalStyle.base는 가장 가까운 프리셋 ID를 선택하거나, 완전히 새로운 스타일이면 null
+2. characterStyle.base는 캐릭터 언급이 없으면 "none"
+3. additionalPrompt는 반드시 영어로 작성하고, 프리셋에서 다루지 않는 추가 요소 포함
+4. confidence는 입력의 명확성과 매칭 정확도를 기반으로 산정
+5. JSON만 출력하세요. 다른 텍스트는 포함하지 마세요.`;
+}
+
+/**
+ * 이미지 분석 스타일 파싱 프롬프트 생성
+ */
+function buildVisionParserPrompt(description: string): string {
+  const userDesc = description || '이 이미지의 스타일을 분석해주세요';
+  return `이 이미지의 시각적 스타일을 분석하세요.
+
+사용자 설명: "${userDesc}"
+
+## 분석 항목
+1. 화풍/아트 스타일 (애니메이션, 실사, 수채화, 3D 렌더링 등)
+2. 색감 (밝음, 어두움, 따뜻함, 차가움, 채도)
+3. 조명 (자연광, 인공광, 드라마틱, 소프트)
+4. 캐릭터 스타일 (있다면)
+5. 분위기/무드
+
+## 사용 가능한 전체 스타일 (화풍)
+- cinematic: 시네마틱
+- ghibli: 지브리
+- pixar: 픽사
+- watercolor: 수채화
+- minimal: 미니멀
+- webtoon: 웹툰
+- retro: 레트로
+- realistic: 실사
+
+## 사용 가능한 캐릭터 스타일
+- stickman, paperbag, cat, tiger, fox, none
+
+## 출력 형식 (JSON)
+\`\`\`json
+{
+  "name": "스타일 이름 (한글, 2-6글자)",
+  "globalStyle": {
+    "base": "프리셋 ID 또는 null",
+    "additionalPrompt": "이미지 분석 기반 상세 프롬프트 (영어)"
+  },
+  "characterStyle": {
+    "base": "프리셋 ID 또는 'none'",
+    "additionalPrompt": "캐릭터 특징 (영어)"
+  },
+  "constraints": {
+    "noText": true,
+    "singleCut": true,
+    "fullFrame": true
+  },
+  "confidence": 0.0-1.0,
+  "reasoning": "이미지 분석 요약 (한글, 1-2문장)"
+}
+\`\`\`
+
+JSON만 출력하세요.`;
+}
+
+/**
+ * Gemini 응답에서 JSON 추출
+ */
+function extractStyleJson(response: string): Record<string, unknown> | null {
+  try {
+    // 코드 블록 내 JSON 추출
+    const jsonMatch = response.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if (jsonMatch) {
+      return JSON.parse(jsonMatch[1].trim());
+    }
+
+    // 코드 블록 없이 직접 JSON인 경우
+    const directJson = response.trim();
+    if (directJson.startsWith('{')) {
+      return JSON.parse(directJson);
+    }
+
+    return null;
+  } catch (e) {
+    logError('API', 'Failed to extract JSON from style response', { error: String(e) });
+    return null;
+  }
+}
+
+/**
+ * 스타일 결과 정규화
+ */
+function normalizeStyleResult(raw: Record<string, unknown>): {
+  name: string;
+  globalStyle: { base: string | null; additionalPrompt: string };
+  characterStyle: { base: string; additionalPrompt: string };
+  constraints: { noText: boolean; singleCut: boolean; fullFrame: boolean };
+  confidence: number;
+  reasoning: string;
+} {
+  const globalPresets = ['cinematic', 'ghibli', 'pixar', 'watercolor', 'minimal', 'webtoon', 'retro', 'realistic'];
+  const characterPresets = ['stickman', 'paperbag', 'cat', 'tiger', 'fox', 'none'];
+
+  const rawGlobal = raw.globalStyle as Record<string, unknown> | undefined;
+  const rawCharacter = raw.characterStyle as Record<string, unknown> | undefined;
+  const rawConstraints = raw.constraints as Record<string, unknown> | undefined;
+
+  const globalBase = rawGlobal?.base as string | null;
+  const characterBase = rawCharacter?.base as string | null;
+
+  return {
+    name: (raw.name as string) || '커스텀 스타일',
+    globalStyle: {
+      base: globalBase && globalPresets.includes(globalBase) ? globalBase : null,
+      additionalPrompt: (rawGlobal?.additionalPrompt as string) || ''
+    },
+    characterStyle: {
+      base: characterBase && characterPresets.includes(characterBase) ? characterBase : 'none',
+      additionalPrompt: (rawCharacter?.additionalPrompt as string) || ''
+    },
+    constraints: {
+      noText: rawConstraints?.noText !== false,
+      singleCut: rawConstraints?.singleCut !== false,
+      fullFrame: rawConstraints?.fullFrame !== false
+    },
+    confidence: Math.max(0, Math.min(1, (raw.confidence as number) || 0)),
+    reasoning: (raw.reasoning as string) || ''
+  };
 }

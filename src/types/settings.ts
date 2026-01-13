@@ -10,6 +10,303 @@
 import { MotionType, TransitionType, ImageConstraints } from './index';
 
 // ============================================================
+// 2-레벨 스타일 시스템 (v3.0)
+// ============================================================
+
+/**
+ * 전체 스타일 (화풍/분위기) 프리셋
+ * "이미지 전체가 어떤 스타일로 그려질지"
+ */
+export interface GlobalStylePreset {
+  label: string;
+  prompt: string;
+  icon: string;
+}
+
+export const GLOBAL_STYLE_PRESETS = {
+  cinematic: {
+    label: '시네마틱',
+    prompt: 'Cinematic movie scene, dramatic lighting, film composition, professional cinematography',
+    icon: '🎬'
+  },
+  ghibli: {
+    label: '지브리',
+    prompt: 'Studio Ghibli anime style, soft watercolor colors, hand-drawn aesthetic, whimsical atmosphere',
+    icon: '🍃'
+  },
+  pixar: {
+    label: '픽사',
+    prompt: 'Pixar 3D animation style, vibrant colors, clean rendering, expressive characters',
+    icon: '🎨'
+  },
+  watercolor: {
+    label: '수채화',
+    prompt: 'Watercolor painting style, soft edges, flowing colors, artistic brushstrokes',
+    icon: '💧'
+  },
+  minimal: {
+    label: '미니멀',
+    prompt: 'Minimal flat design, clean lines, simple composition, modern aesthetic',
+    icon: '◻️'
+  },
+  webtoon: {
+    label: '웹툰',
+    prompt: 'Korean webtoon style, bold outlines, expressive characters, dynamic composition',
+    icon: '📱'
+  },
+  retro: {
+    label: '레트로',
+    prompt: 'Retro pixel art style, vintage aesthetic, 80s colors, nostalgic atmosphere',
+    icon: '📼'
+  },
+  realistic: {
+    label: '실사',
+    prompt: 'Photorealistic, high detail, natural lighting, cinematic photography',
+    icon: '📷'
+  },
+  ukiyoe: {
+    label: '우키요에',
+    prompt: 'Ukiyo-e Japanese woodblock print style, traditional Japanese art, flat colors, bold outlines, Edo period aesthetic, Hokusai inspired',
+    icon: '🎎'
+  }
+} as const;
+
+export type GlobalStyleId = keyof typeof GLOBAL_STYLE_PRESETS;
+
+/**
+ * 캐릭터 스타일 프리셋
+ * "캐릭터가 어떻게 생겼는지"
+ */
+export interface CharacterStylePreset {
+  label: string;
+  prompt: string;
+  icon: string;
+  imageRef?: string | null;
+}
+
+export const CHARACTER_STYLE_PRESETS = {
+  stickman: {
+    label: '스틱맨',
+    prompt: 'White stick figure character with simple body, minimalist human figure',
+    icon: '🏃',
+    imageRef: null
+  },
+  paperbag: {
+    label: '봉투머리',
+    prompt: 'Character with paper bag on head, anonymous figure, simple minimalist body',
+    icon: '🛍️',
+    imageRef: null
+  },
+  cat: {
+    label: '고양이',
+    prompt: 'Cute polygon cat character, low-poly style, adorable feline',
+    icon: '🐱',
+    imageRef: null
+  },
+  tiger: {
+    label: '백호',
+    prompt: 'White tiger character with 王 mark on forehead, majestic beast, Korean folklore style',
+    icon: '🐯',
+    imageRef: null
+  },
+  fox: {
+    label: '여우가면',
+    prompt: 'Girl with kitsune fox mask, traditional Japanese style mask, mysterious character',
+    icon: '🦊',
+    imageRef: null
+  },
+  none: {
+    label: '없음',
+    prompt: '',
+    icon: '🎭',
+    imageRef: null
+  }
+} as const;
+
+export type CharacterStyleId = keyof typeof CHARACTER_STYLE_PRESETS;
+
+/**
+ * 커스텀 전체 스타일 (사용자 정의)
+ * Phase 6: icon, updatedAt 추가, source에 'import' 추가
+ */
+export interface CustomGlobalStyle {
+  id: string;
+  name: string;
+  prompt: string;
+  icon?: string;                        // 이모지 아이콘 (옵션)
+  basePreset: GlobalStyleId | null;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;                    // 수정 날짜 (ISO)
+  source: 'manual' | 'llm' | 'import';  // 'import' 추가
+}
+
+/**
+ * 커스텀 캐릭터 스타일 (사용자 정의)
+ * Phase 6: icon, updatedAt, thumbnailData 추가, source에 'import' 추가
+ */
+export interface CustomCharacter {
+  id: string;
+  name: string;
+  prompt: string;
+  icon?: string;                              // 이모지 아이콘
+  basePreset: CharacterStyleId | null;
+  imageData?: string;                         // Base64 참조 이미지
+  thumbnailData?: string;                     // 썸네일 (Base64, 최적화용)
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;                          // 수정 날짜 (ISO)
+  source: 'manual' | 'llm' | 'image' | 'import';  // 'import' 추가
+}
+
+/**
+ * 스타일 내보내기/가져오기 형식
+ * Phase 6: 스타일 관리 강화를 위한 데이터 포맷
+ */
+export interface StyleExportData {
+  version: string;                        // "2.0"
+  exportedAt: string;                     // ISO 날짜
+  globalStyles: CustomGlobalStyle[];
+  characterStyles: CustomCharacter[];
+  metadata?: {
+    appVersion: string;
+    totalStyles: number;
+  };
+}
+
+/**
+ * 스타일 가져오기 결과
+ */
+export interface StyleImportResult {
+  success: boolean;
+  imported: { globals: number; characters: number };
+  skipped: { globals: number; characters: number };
+  errors: string[];
+}
+
+/**
+ * 2-레벨 스타일 설정
+ */
+export interface StyleSettings {
+  // 전체 스타일 (화풍)
+  globalStyleId: GlobalStyleId | 'custom';
+  selectedCustomGlobalId?: string;  // custom 선택 시 사용
+  customGlobalStyles: CustomGlobalStyle[];
+
+  // 캐릭터 스타일
+  characterStyleId: CharacterStyleId | 'custom';
+  selectedCustomCharacterId?: string;  // custom 선택 시 사용
+  customCharacters: CustomCharacter[];
+
+  // 이미지 제약조건 (최소화)
+  constraints: {
+    noText: boolean;
+    singleCut: boolean;
+    fullFrame: boolean;
+  };
+
+  // 추가 프롬프트
+  additionalPrompt: string;
+}
+
+export const DEFAULT_STYLE_SETTINGS: StyleSettings = {
+  globalStyleId: 'cinematic',
+  customGlobalStyles: [],
+  characterStyleId: 'none',  // 기본값: 캐릭터 스타일 없음
+  customCharacters: [],
+  constraints: {
+    noText: true,
+    singleCut: true,
+    fullFrame: true
+  },
+  additionalPrompt: ''
+};
+
+/**
+ * 현재 스타일 설정에서 프롬프트 빌드
+ */
+export const buildStylePrompt = (settings: StyleSettings): string => {
+  const parts: string[] = [];
+
+  // 디버깅: 입력된 스타일 설정 확인
+  console.log('[buildStylePrompt] Input:', {
+    globalStyleId: settings.globalStyleId,
+    characterStyleId: settings.characterStyleId,
+    selectedCustomCharacterId: settings.selectedCustomCharacterId
+  });
+
+  // 전체 스타일 프롬프트
+  if (settings.globalStyleId === 'custom' && settings.selectedCustomGlobalId) {
+    const custom = settings.customGlobalStyles.find(s => s.id === settings.selectedCustomGlobalId);
+    if (custom?.prompt) parts.push(custom.prompt);
+  } else if (settings.globalStyleId !== 'custom') {
+    const preset = GLOBAL_STYLE_PRESETS[settings.globalStyleId];
+    if (preset?.prompt) parts.push(preset.prompt);
+  }
+
+  // 캐릭터 스타일 프롬프트
+  if (settings.characterStyleId === 'custom' && settings.selectedCustomCharacterId) {
+    const custom = settings.customCharacters.find(c => c.id === settings.selectedCustomCharacterId);
+    if (custom?.prompt) {
+      console.log('[buildStylePrompt] Adding custom character prompt:', custom.prompt);
+      parts.push(custom.prompt);
+    }
+  } else if (settings.characterStyleId !== 'custom' && settings.characterStyleId !== 'none') {
+    const preset = CHARACTER_STYLE_PRESETS[settings.characterStyleId];
+    console.log('[buildStylePrompt] Adding preset character prompt:', {
+      characterStyleId: settings.characterStyleId,
+      prompt: preset?.prompt
+    });
+    if (preset?.prompt) parts.push(preset.prompt);
+  } else if (settings.characterStyleId === 'none') {
+    // 'none'일 때 명시적으로 리얼리스틱 캐릭터 지시 추가 (스틱맨 방지)
+    console.log('[buildStylePrompt] Adding realistic character instruction (characterStyleId: none)');
+    parts.push('Realistic human characters with normal proportions. Do NOT use stylized characters like stickman, stick figures, or simplified cartoon characters');
+  } else {
+    console.log('[buildStylePrompt] No character prompt added (characterStyleId:', settings.characterStyleId, ')');
+  }
+
+  // 제약조건
+  const constraintParts: string[] = [];
+  if (settings.constraints.noText) {
+    constraintParts.push('NO text, NO watermarks, NO logos, NO UI elements');
+  }
+  if (settings.constraints.singleCut) {
+    constraintParts.push('Single continuous shot, NO split screens, NO collage');
+  }
+  if (settings.constraints.fullFrame) {
+    constraintParts.push('Full frame composition, edge-to-edge, NO black bars');
+  }
+  if (constraintParts.length > 0) {
+    parts.push(constraintParts.join('. '));
+  }
+
+  // 추가 프롬프트
+  if (settings.additionalPrompt) {
+    parts.push(settings.additionalPrompt);
+  }
+
+  return parts.join('. ');
+};
+
+/**
+ * 스타일 설정에서 참조 이미지 가져오기
+ */
+export const getStyleReferenceImages = (settings: StyleSettings): string[] => {
+  const images: string[] = [];
+
+  // 커스텀 캐릭터의 참조 이미지
+  if (settings.characterStyleId === 'custom' && settings.selectedCustomCharacterId) {
+    const custom = settings.customCharacters.find(c => c.id === settings.selectedCustomCharacterId);
+    if (custom?.imageData) {
+      images.push(custom.imageData);
+    }
+  }
+
+  return images;
+};
+
+// ============================================================
 // 플랫폼 & 콘텐츠 타입
 // ============================================================
 
@@ -179,30 +476,17 @@ export interface PromptModule {
   };
 }
 
-// 기본 프롬프트 모듈
-export const DEFAULT_PROMPT_MODULES: PromptModule[] = [
-  {
-    id: 'cinematic-quality',
-    name: '시네마틱 품질',
-    category: 'quality',
-    enabled: true,
-    order: 1,
-    template: 'Cinematic quality, professional lighting, movie scene composition, 8K resolution detail'
-  },
-  {
-    id: 'korean-characters',
-    name: '한국인 캐릭터',
-    category: 'character',
-    enabled: false,
-    order: 2,
-    template: 'Korean ethnicity characters only, authentic Korean features and styling'
-  },
+/**
+ * 핵심 프롬프트 모듈 (3개)
+ * Phase 3: 스타일 프리셋과 중복되는 모듈 제거, 핵심 제약조건만 유지
+ */
+export const CORE_PROMPT_MODULES: PromptModule[] = [
   {
     id: 'no-text',
     name: '텍스트 제거',
     category: 'constraint',
     enabled: true,
-    order: 3,
+    order: 1,
     template: 'NO text, NO watermarks, NO logos, NO subtitles in the image itself, NO UI elements'
   },
   {
@@ -210,7 +494,7 @@ export const DEFAULT_PROMPT_MODULES: PromptModule[] = [
     name: '단일 컷',
     category: 'constraint',
     enabled: true,
-    order: 4,
+    order: 2,
     template: 'Single continuous shot, NO split screens, NO multiple panels, NO collage'
   },
   {
@@ -218,8 +502,34 @@ export const DEFAULT_PROMPT_MODULES: PromptModule[] = [
     name: '풀프레임 구도',
     category: 'scene',
     enabled: true,
-    order: 5,
+    order: 3,
     template: 'Full edge-to-edge composition, complete 16:9 frame utilization, NO black bars'
+  }
+];
+
+/**
+ * @deprecated 레거시 프롬프트 모듈 (12개)
+ * 하위 호환성을 위해 유지. 새 코드에서는 CORE_PROMPT_MODULES 사용 권장.
+ * 스타일 관련 모듈은 GLOBAL_STYLE_PRESETS로 대체됨.
+ */
+export const DEFAULT_PROMPT_MODULES: PromptModule[] = [
+  ...CORE_PROMPT_MODULES,
+  // 레거시 모듈 (deprecated - 스타일 프리셋으로 대체)
+  {
+    id: 'cinematic-quality',
+    name: '시네마틱 품질',
+    category: 'quality',
+    enabled: false, // 기본 비활성화
+    order: 4,
+    template: 'Cinematic quality, professional lighting, movie scene composition, 8K resolution detail'
+  },
+  {
+    id: 'korean-characters',
+    name: '한국인 캐릭터',
+    category: 'character',
+    enabled: false,
+    order: 5,
+    template: 'Korean ethnicity characters only, authentic Korean features and styling'
   },
   {
     id: 'night-mood',
@@ -233,7 +543,7 @@ export const DEFAULT_PROMPT_MODULES: PromptModule[] = [
     id: 'vibrant-colors',
     name: '생동감 색상',
     category: 'style',
-    enabled: true,
+    enabled: false,
     order: 7,
     template: 'Vibrant colors, high saturation, visually striking palette'
   },
@@ -284,24 +594,29 @@ export const DEFAULT_PROMPT_MODULES: PromptModule[] = [
 // ============================================================
 
 export interface ImageGenerationSettings {
-  // 스타일
+  // 2-레벨 스타일 시스템 (v3.0) ⭐ NEW
+  styleSettings: StyleSettings;
+
+  // 레거시 스타일 (하위 호환용, deprecated)
+  /** @deprecated Use styleSettings instead */
   style: {
     presetId?: string;
     customPrompt?: string;
     baseStyle: string;
   };
 
-  // 프롬프트 모듈
+  // 프롬프트 모듈 (3개로 축소 예정)
   promptModules: PromptModule[];
 
   // 추가 프롬프트
   additionalPrompt: string;
   negativePrompt: string;
 
-  // 제약조건 (기존 호환)
+  // 제약조건 (기존 호환, styleSettings.constraints로 이동 예정)
+  /** @deprecated Use styleSettings.constraints instead */
   constraints: ImageConstraints;
 
-  // 참조 이미지
+  // 참조 이미지 (characters만 사용 예정)
   referenceImages: ReferenceImagePool;
 
   // AI 향상
@@ -313,11 +628,16 @@ export interface ImageGenerationSettings {
 }
 
 export const DEFAULT_IMAGE_GENERATION: ImageGenerationSettings = {
+  // 새로운 2-레벨 스타일 시스템
+  styleSettings: DEFAULT_STYLE_SETTINGS,
+
+  // 레거시 스타일 (하위 호환)
   style: {
     baseStyle: '',
-    presetId: 'stickman'
+    presetId: 'cinematic'  // 기본값: cinematic (캐릭터 스타일 없음)
   },
-  promptModules: DEFAULT_PROMPT_MODULES,
+  // 핵심 프롬프트 모듈 3개만 사용 (Phase 3)
+  promptModules: CORE_PROMPT_MODULES,
   additionalPrompt: '',
   negativePrompt: '',
   constraints: {
@@ -336,6 +656,30 @@ export const DEFAULT_IMAGE_GENERATION: ImageGenerationSettings = {
   }
 };
 
+
+// ============================================================
+// 제작 설정 (Production Settings)
+// ============================================================
+
+export type ScriptMode = 'preserve' | 'rewrite' | 'expand';
+
+export interface ProductionSettings {
+  targetSceneCount: number;
+  targetDuration: number;  // 초 단위
+  subtitlesPerScene: string;  // "3-8" 형태
+  scriptMode: ScriptMode;
+  enableAudio: boolean;
+  enableSubtitle: boolean;
+}
+
+export const DEFAULT_PRODUCTION: ProductionSettings = {
+  targetSceneCount: 0,
+  targetDuration: 0,
+  subtitlesPerScene: '3-8',
+  scriptMode: 'preserve',
+  enableAudio: true,
+  enableSubtitle: true
+};
 
 // ============================================================
 // 오디오 설정 (TTS만 사용)
@@ -446,6 +790,7 @@ export interface UnifiedSettings {
   version: string;
 
   contentType: ContentTypeSettings;
+  production: ProductionSettings;
   imageGeneration: ImageGenerationSettings;
   audio: AudioSettings;
   videoOutput: VideoOutputSettings;
@@ -468,13 +813,14 @@ export interface UnifiedSettings {
 
 // 기본 통합 설정
 export const DEFAULT_UNIFIED_SETTINGS: UnifiedSettings = {
-  version: '2.0.0',
+  version: '3.1.0',
   contentType: {
     platform: 'youtube',
     aspectRatio: '16:9',
     orientation: 'landscape',
     recommendedStyles: ['cinematic', 'ghibli', 'pixar']
   },
+  production: DEFAULT_PRODUCTION,
   imageGeneration: DEFAULT_IMAGE_GENERATION,
   audio: DEFAULT_AUDIO,
   videoOutput: DEFAULT_VIDEO_OUTPUT,
@@ -545,14 +891,41 @@ export interface SettingsMigration {
   migrate: (oldSettings: unknown) => UnifiedSettings;
 }
 
-// v1.x → v2.0 마이그레이션 (기존 설정과의 호환)
+// 레거시 스타일 프리셋 ID → 새로운 스타일로 매핑
+const LEGACY_STYLE_MAP: Record<string, { global: GlobalStyleId; character: CharacterStyleId }> = {
+  stickman: { global: 'minimal', character: 'stickman' },
+  paperbag: { global: 'minimal', character: 'paperbag' },
+  ghibli: { global: 'ghibli', character: 'none' },
+  pixar: { global: 'pixar', character: 'none' },
+  watercolor: { global: 'watercolor', character: 'none' },
+  minimal: { global: 'minimal', character: 'none' },
+  retro: { global: 'retro', character: 'none' },
+  webtoon: { global: 'webtoon', character: 'none' },
+  realistic: { global: 'realistic', character: 'none' },
+  ukiyoe: { global: 'ukiyoe', character: 'none' },
+  military: { global: 'realistic', character: 'none' },
+  refStickman: { global: 'minimal', character: 'stickman' },
+  cinematic: { global: 'cinematic', character: 'none' }
+};
+
+// 마이그레이션 체인
 export const MIGRATIONS: SettingsMigration[] = [
+  // v1.x → v2.0 마이그레이션
   {
     fromVersion: '1.0.0',
     toVersion: '2.0.0',
     migrate: (old: any): UnifiedSettings => {
       return {
         ...DEFAULT_UNIFIED_SETTINGS,
+        version: '2.0.0',
+        production: {
+          targetSceneCount: old.target_scenes ?? 0,
+          targetDuration: old.target_duration ?? 0,
+          subtitlesPerScene: old.subtitles_per_scene ?? '3-8',
+          scriptMode: old.script_mode ?? 'preserve',
+          enableAudio: old.enable_audio ?? true,
+          enableSubtitle: old.enable_subtitle ?? true
+        },
         imageGeneration: {
           ...DEFAULT_IMAGE_GENERATION,
           style: {
@@ -567,7 +940,105 @@ export const MIGRATIONS: SettingsMigration[] = [
           ...DEFAULT_AUDIO,
           tts: {
             ...DEFAULT_AUDIO.tts,
-            voiceId: old.voice_id || DEFAULT_AUDIO.tts.voiceId
+            voiceId: old.voice_id || old.elevenLabsVoiceId || DEFAULT_AUDIO.tts.voiceId
+          }
+        },
+        api: {
+          geminiApiKey: old.geminiApiKey || '',
+          elevenLabsApiKey: old.elevenLabsApiKey || '',
+          openaiApiKey: '',
+          anthropicApiKey: ''
+        }
+      };
+    }
+  },
+  // v2.0 → v3.0 마이그레이션 (2-레벨 스타일 시스템)
+  {
+    fromVersion: '2.0.0',
+    toVersion: '3.0.0',
+    migrate: (old: any): UnifiedSettings => {
+      const oldImageGen = old.imageGeneration || {};
+      const oldStyle = oldImageGen.style || {};
+      const oldConstraints = oldImageGen.constraints || {};
+      const oldProduction = old.production || {};
+
+      // 레거시 presetId에서 새로운 스타일로 매핑
+      const legacyPresetId = oldStyle.presetId || 'cinematic';
+      const mapped = LEGACY_STYLE_MAP[legacyPresetId] || { global: 'cinematic', character: 'none' };
+
+      // 레거시 커스텀 스타일을 새로운 형식으로 변환
+      const customGlobalStyles: CustomGlobalStyle[] = [];
+      const customCharacters: CustomCharacter[] = [];
+
+      // oldStyle.baseStyle이 프리셋이 아니면 커스텀으로 추가
+      if (oldStyle.baseStyle && !LEGACY_STYLE_MAP[oldStyle.baseStyle]) {
+        const now = new Date().toISOString();
+        customGlobalStyles.push({
+          id: `migrated-${Date.now()}`,
+          name: '마이그레이션된 스타일',
+          prompt: oldStyle.baseStyle,
+          basePreset: null,
+          tags: ['migrated'],
+          createdAt: now,
+          updatedAt: now,
+          source: 'manual'
+        });
+      }
+
+      // 새로운 StyleSettings 생성
+      const styleSettings: StyleSettings = {
+        globalStyleId: mapped.global,
+        customGlobalStyles,
+        characterStyleId: mapped.character,
+        customCharacters,
+        constraints: {
+          noText: oldConstraints.noText ?? true,
+          singleCut: oldConstraints.singleCut ?? true,
+          fullFrame: true  // 새로운 옵션
+        },
+        additionalPrompt: oldImageGen.additionalPrompt || ''
+      };
+
+      return {
+        ...old,
+        version: '3.0.0',
+        // production 설정 보존 (없으면 기본값)
+        production: {
+          ...DEFAULT_PRODUCTION,
+          ...oldProduction
+        },
+        imageGeneration: {
+          ...DEFAULT_IMAGE_GENERATION,
+          ...oldImageGen,
+          styleSettings,
+          // 레거시 필드는 유지 (하위 호환)
+          style: oldStyle,
+          constraints: oldConstraints
+        }
+      };
+    }
+  },
+  // v3.0 → v3.1 마이그레이션 (stickman 기본값 제거)
+  {
+    fromVersion: '3.0.0',
+    toVersion: '3.1.0',
+    migrate: (old: any): UnifiedSettings => {
+      const oldImageGen = old.imageGeneration || {};
+      const oldStyleSettings = oldImageGen.styleSettings || {};
+
+      // stickman이 기본 캐릭터로 설정된 경우 none으로 변경
+      const characterStyleId = oldStyleSettings.characterStyleId === 'stickman'
+        ? 'none'
+        : (oldStyleSettings.characterStyleId || 'none');
+
+      return {
+        ...old,
+        version: '3.1.0',
+        imageGeneration: {
+          ...oldImageGen,
+          styleSettings: {
+            ...oldStyleSettings,
+            characterStyleId
           }
         }
       };

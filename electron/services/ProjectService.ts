@@ -130,7 +130,7 @@ export class ProjectService {
       createdAt: now,
       updatedAt: now,
       settings: {
-        style: 'white-stickman',
+        style: 'cinematic',
         voice: 'Anna Kim',
         resolution: { width: 1280, height: 720 },
         fps: 30,

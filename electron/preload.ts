@@ -92,6 +92,7 @@ export interface ElectronAPI {
   getVoices: () => Promise<VoicesResult>;
   testElevenLabs: (voiceId?: string) => Promise<{ success: boolean; message: string }>;
   validateApiKey: (type: 'gemini' | 'elevenlabs', apiKey: string) => Promise<boolean>;
+  parseStyle: (request: StyleParseRequest) => Promise<StyleParseResult>;
 
   // Project Management
   createProject: (name: string) => Promise<Project>;
@@ -216,6 +217,26 @@ interface TTSResult {
 interface VoicesResult {
   success: boolean;
   voices?: ElevenLabsVoice[];
+  error?: string;
+}
+
+// Phase 7: 스마트 스타일 입력 타입
+interface StyleParseRequest {
+  type: 'text' | 'image';
+  content: string;
+  imageData?: string;
+}
+
+interface StyleParseResult {
+  success: boolean;
+  result?: {
+    name: string;
+    globalStyle: { base: string | null; additionalPrompt: string };
+    characterStyle: { base: string; additionalPrompt: string };
+    constraints: { noText: boolean; singleCut: boolean; fullFrame: boolean };
+    confidence: number;
+    reasoning: string;
+  };
   error?: string;
 }
 
@@ -391,6 +412,7 @@ const electronAPI: ElectronAPI = {
   getVoices: () => ipcRenderer.invoke('get-voices'),
   testElevenLabs: (voiceId) => ipcRenderer.invoke('test-elevenlabs', voiceId),
   validateApiKey: (type, apiKey) => ipcRenderer.invoke('validate-api-key', type, apiKey),
+  parseStyle: (request) => ipcRenderer.invoke('parse-style', request),
 
   // Project Management
   createProject: (name) => ipcRenderer.invoke('create-project', name),

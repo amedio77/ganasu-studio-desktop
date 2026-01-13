@@ -6,6 +6,9 @@
 // 설정 시스템 타입 내보내기
 export * from './settings';
 
+// 애니메이션 효과 타입 내보내기
+export * from './animation';
+
 // ===== 모션 타입 (14가지) =====
 
 export type MotionType =
@@ -104,85 +107,6 @@ export const CONSTRAINT_OPTIONS: ConstraintOption[] = [
   }
 ];
 
-// ===== 스타일 프리셋 (11개) =====
-
-export interface StylePreset {
-  name: string;
-  prompt: string;
-}
-
-export const STYLE_PRESETS: Record<string, StylePreset> = {
-  stickman: {
-    name: '🎨 화이트 스틱맨',
-    prompt: '귀여운 하얀색 스틱맨 캐릭터, 굵은 검은색 테두리, 플랫 벡터 일러스트레이션 스타일, 선명한 색상, 모던한 디자인'
-  },
-  paperbag: {
-    name: '🛍️ 봉투머리 스틱맨',
-    prompt: '귀여운 하얀색 스틱맨 캐릭터. 머리는 아무런 장식이나 스티커가 없는 깨끗한 갈색 종이봉투(봉지) 스타일이며, 단순한 검은색 스마일 얼굴만 그려져 있음. 굵고 선명한 검은색 테두리. 아주 깔끔하고 단순한 플랫 벡터 일러스트레이션 스타일. 모던하고 미니멀한 디자인'
-  },
-  ghibli: {
-    name: '🌸 지브리 애니메이션',
-    prompt: 'Studio Ghibli animation style, soft watercolor backgrounds, warm lighting, detailed hand-drawn characters, nostalgic atmosphere, Hayao Miyazaki inspired, gentle color palette, whimsical and dreamlike'
-  },
-  pixar: {
-    name: '🎬 픽사 3D',
-    prompt: 'Pixar 3D animation style, expressive cartoon characters, vibrant colors, soft global illumination, detailed textures, cinematic lighting, family-friendly aesthetic, high quality render'
-  },
-  watercolor: {
-    name: '🎎 동양화 수채화',
-    prompt: 'Traditional East Asian watercolor painting style, ink wash technique, delicate brushstrokes, muted elegant colors, misty atmospheric perspective, zen minimalist aesthetic, rice paper texture'
-  },
-  minimal: {
-    name: '✨ 미니멀 플랫',
-    prompt: 'Minimalist flat illustration, geometric shapes, limited color palette, clean lines, modern design, bold compositions, negative space, contemporary graphic style'
-  },
-  retro: {
-    name: '👾 레트로 픽셀아트',
-    prompt: 'Retro 16-bit pixel art style, vibrant nostalgic colors, chunky pixels, classic video game aesthetic, detailed sprite work, CRT monitor glow effect'
-  },
-  webtoon: {
-    name: '📱 웹툰 스타일',
-    prompt: 'Korean webtoon style, clean line art, soft cel shading, expressive characters, vibrant colors, manhwa aesthetic, digital illustration, modern comic style'
-  },
-  realistic: {
-    name: '📷 시네마틱 실사',
-    prompt: 'Cinematic photorealistic style, dramatic lighting, film grain, shallow depth of field, movie poster aesthetic, high contrast, professional cinematography. IMPORTANT: KOREAN ACTORS ONLY, Korean ethnicity, Korean facial features, East Asian appearance. NOT animated, NOT cartoon, NOT anime, NOT illustration, NOT CGI, NOT 3D render. Real human photography, live-action movie still, 35mm film look'
-  },
-  ukiyoe: {
-    name: '🏯 우키요에 에도',
-    prompt: 'A still frame from an Edo-period historical animation, exact Ukiyo-e influenced art style, featuring thick bold black ink outlines, flat 2D coloring without shading, muted traditional Japanese pigments, low saturation, heavily textured vintage rice paper finish, parallel projection'
-  },
-  military: {
-    name: '🎖️ 현대 군사',
-    prompt: 'Modern military documentary style, realistic tactical gear and uniforms, cinematic battlefield atmosphere, dramatic lighting with smoke and dust particles, high-tech military equipment, professional soldier characters, camouflage patterns, strategic command center aesthetic, photorealistic rendering. IMPORTANT: Korean military personnel, Korean soldiers, Korean ethnicity, East Asian appearance'
-  },
-  refStickman: {
-    name: '🖼️ 참조이미지 스틱맨',
-    prompt: 'Maintain EXACT character design from reference image. Same head shape, same body proportions, same color scheme. White stickman body with characteristic head. Environmental Storytelling: Create contextual backgrounds that match the script content. Korean Webtoon Aesthetic: Bold black outlines, cell shading style, character and background integrated as one cohesive manga scene.'
-  }
-};
-
-export const DEFAULT_STYLE = STYLE_PRESETS.stickman.prompt;
-
-// ===== 캐릭터 참조 프리셋 =====
-
-export interface CharacterPreset {
-  id: string;
-  name: string;
-  file: string;
-  description: string;
-}
-
-export const CHARACTER_PRESETS: CharacterPreset[] = [
-  { id: 'paperbag', name: '🛍️ 봉투머리', file: 'paperbag-stickman.png', description: '깨끗한 종이봉투 머리' },
-  { id: 'cat', name: '🐱 고양이', file: 'cat-stickman.png', description: '오렌지색 폴리곤 고양이' },
-  { id: 'whitetiger', name: '🐯 백호', file: 'whitetiger-stickman.png', description: '王 마크 백호' },
-  { id: 'monkey', name: '🐵 원숭이', file: 'monkey-stickman.png', description: '선글라스 원숭이' },
-  { id: 'foxmask', name: '🦊 여우가면', file: 'foxmask-stickman.png', description: '키츠네 여우가면 소녀' },
-  { id: 'rabbit', name: '🐰 토끼', file: 'rabbit-stickman.png', description: '폴리곤 토끼' },
-  { id: 'tigergirl', name: '🎀 백호녀', file: 'tigergirl-stickman.png', description: '리본 달린 귀여운 호랑이' },
-];
-
 // ===== 모션 옵션 =====
 
 export const MOTION_OPTIONS: { value: MotionType; label: string; icon: string }[] = [
@@ -201,6 +125,38 @@ export const MOTION_OPTIONS: { value: MotionType; label: string; icon: string }[
   { value: 'breathe', label: '호흡', icon: '🌬️' },
   { value: 'float', label: '부유', icon: '☁️' },
 ];
+
+// ===== 모션 타입별 기본 강도/주파수 =====
+
+export interface MotionDefaults {
+  intensity: number;
+  frequency: number;
+  intensityRange: { min: number; max: number; step: number };
+  frequencyRange: { min: number; max: number; step: number };
+  hasIntensity: boolean;  // 강도 조절 가능 여부
+  hasFrequency: boolean;  // 주파수 조절 가능 여부
+}
+
+export const MOTION_DEFAULTS: Record<MotionType, MotionDefaults> = {
+  // 줌 효과 (강도 = 줌 배율 증가량)
+  zoomIn: { intensity: 0.8, frequency: 1, intensityRange: { min: 0.3, max: 1.5, step: 0.1 }, frequencyRange: { min: 1, max: 1, step: 1 }, hasIntensity: true, hasFrequency: false },
+  zoomOut: { intensity: 0.8, frequency: 1, intensityRange: { min: 0.3, max: 1.5, step: 0.1 }, frequencyRange: { min: 1, max: 1, step: 1 }, hasIntensity: true, hasFrequency: false },
+  zoomInSlow: { intensity: 0.3, frequency: 1, intensityRange: { min: 0.1, max: 0.8, step: 0.1 }, frequencyRange: { min: 1, max: 1, step: 1 }, hasIntensity: true, hasFrequency: false },
+  zoomOutSlow: { intensity: 0.3, frequency: 1, intensityRange: { min: 0.1, max: 0.8, step: 0.1 }, frequencyRange: { min: 1, max: 1, step: 1 }, hasIntensity: true, hasFrequency: false },
+  // 팬 효과 (강도 조절 없음)
+  panLeft: { intensity: 1, frequency: 1, intensityRange: { min: 1, max: 1, step: 1 }, frequencyRange: { min: 1, max: 1, step: 1 }, hasIntensity: false, hasFrequency: false },
+  panRight: { intensity: 1, frequency: 1, intensityRange: { min: 1, max: 1, step: 1 }, frequencyRange: { min: 1, max: 1, step: 1 }, hasIntensity: false, hasFrequency: false },
+  // 켄번스 (강도 = 줌 배율)
+  kenBurnsLeftUp: { intensity: 0.4, frequency: 1, intensityRange: { min: 0.2, max: 0.8, step: 0.1 }, frequencyRange: { min: 1, max: 1, step: 1 }, hasIntensity: true, hasFrequency: false },
+  kenBurnsRightDown: { intensity: 0.4, frequency: 1, intensityRange: { min: 0.2, max: 0.8, step: 0.1 }, frequencyRange: { min: 1, max: 1, step: 1 }, hasIntensity: true, hasFrequency: false },
+  // 특수 효과 (강도 + 주파수)
+  shake: { intensity: 0.03, frequency: 8, intensityRange: { min: 0.01, max: 0.1, step: 0.01 }, frequencyRange: { min: 2, max: 15, step: 1 }, hasIntensity: true, hasFrequency: true },
+  pulse: { intensity: 0.15, frequency: 2, intensityRange: { min: 0.05, max: 0.4, step: 0.05 }, frequencyRange: { min: 0.5, max: 5, step: 0.5 }, hasIntensity: true, hasFrequency: true },
+  breathe: { intensity: 0.1, frequency: 0.3, intensityRange: { min: 0.05, max: 0.3, step: 0.05 }, frequencyRange: { min: 0.1, max: 1, step: 0.1 }, hasIntensity: true, hasFrequency: true },
+  float: { intensity: 0.05, frequency: 0.5, intensityRange: { min: 0.02, max: 0.15, step: 0.01 }, frequencyRange: { min: 0.2, max: 1.5, step: 0.1 }, hasIntensity: true, hasFrequency: true },
+  rotate: { intensity: 0.08, frequency: 0.8, intensityRange: { min: 0.03, max: 0.2, step: 0.01 }, frequencyRange: { min: 0.3, max: 2, step: 0.1 }, hasIntensity: true, hasFrequency: true },
+  tiltShift: { intensity: 0.6, frequency: 1, intensityRange: { min: 0.3, max: 1, step: 0.1 }, frequencyRange: { min: 1, max: 1, step: 1 }, hasIntensity: true, hasFrequency: false },
+};
 
 // ===== 전환 효과 옵션 =====
 
@@ -249,6 +205,9 @@ export interface Scene {
   visualPrompt: string;
   motionType: MotionType;
   transitionType?: TransitionType;
+  // 모션 강도/주파수 (선택적, 기본값은 모션 타입별로 다름)
+  motionIntensity?: number;   // 0.01 ~ 0.5 (기본값: 모션 타입별 기본값)
+  motionFrequency?: number;   // 0.1 ~ 15 (기본값: 모션 타입별 기본값)
   imageUrl?: string;
   videoUrl?: string;
   totalDuration?: number;
@@ -276,98 +235,9 @@ export interface RegenerationStats {
   };
 }
 
-// ===== 커스텀 스타일 =====
-
-export interface CustomStyle {
-  name: string;
-  prompt: string;
-}
-
 // ===== 스크립트 모드 =====
 
-export type ScriptMode = 'preserve' | 'regenerate';
-
-// ===== 프롬프트 빌더 =====
-
-export const buildImagePrompt = (
-  visualPrompt: string,
-  config: StyleConfig
-): string => {
-  const parts: string[] = [];
-
-  // 스토리 컨텍스트
-  if (config.storyContext) {
-    parts.push(`[Story Context: ${config.storyContext}]`);
-  }
-
-  // 주요 캐릭터
-  if (config.mainCharacters && config.mainCharacters.length > 0) {
-    parts.push(`[Characters: ${config.mainCharacters.join('; ')}]`);
-  }
-
-  // 씬별 시각적 프롬프트
-  parts.push(visualPrompt);
-
-  // 기본 스타일
-  if (config.baseStyle) {
-    parts.push(`Style: ${config.baseStyle}`);
-  }
-
-  // 글로벌 스타일
-  if (config.globalStyleFromFile) {
-    parts.push(`Global guidelines: ${config.globalStyleFromFile}`);
-  }
-
-  // 추가 지시사항
-  if (config.additionalPrompt) {
-    parts.push(`Additional: ${config.additionalPrompt}`);
-  }
-
-  // 제약조건
-  const constraintTexts: string[] = [];
-  for (const option of CONSTRAINT_OPTIONS) {
-    if (config.constraints[option.key]) {
-      constraintTexts.push(option.prompt);
-    }
-  }
-
-  if (constraintTexts.length > 0) {
-    parts.push(`CONSTRAINTS: ${constraintTexts.join('. ')}`);
-  }
-
-  // 실사 스타일 네거티브 프롬프트
-  const isRealisticStyle = config.baseStyle && (
-    config.baseStyle.toLowerCase().includes('realistic') ||
-    config.baseStyle.toLowerCase().includes('photorealistic') ||
-    config.baseStyle.includes('실사') ||
-    config.baseStyle.includes('군사')
-  );
-
-  if (isRealisticStyle) {
-    parts.push('NEGATIVE: anime, cartoon, illustration, animated, CGI, 3D render, digital art, drawing, sketch');
-  }
-
-  return parts.join('. ');
-};
-
-// ===== 마크다운 파서 =====
-
-export const parseStyleMarkdown = (content: string): string => {
-  const lines = content.split('\n');
-  const instructions: string[] = [];
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('#')) continue;
-    if (!trimmed) continue;
-    const cleaned = trimmed.replace(/^[-*]\s*/, '');
-    if (cleaned) {
-      instructions.push(cleaned);
-    }
-  }
-
-  return instructions.join(' ');
-};
+export type ScriptMode = 'preserve' | 'rewrite' | 'expand';
 
 // ===== API 결과 타입 =====
 
@@ -526,8 +396,41 @@ export interface MoviePySceneData {
   id: string;
   imageData: string;        // base64 data URL
   motionType?: string;      // zoomIn, zoomOut, panLeft, panRight, etc.
+  motionIntensity?: number; // 사용자 정의 강도 (0.01 ~ 0.5)
+  motionFrequency?: number; // 사용자 정의 주파수 (0.1 ~ 15)
   duration: number;
   audioData?: string;       // base64 audio data (optional)
+}
+
+// ===== 스타일 파싱 타입 (Phase 7) =====
+
+export interface StyleParseRequest {
+  type: 'text' | 'image';
+  content: string;
+  imageData?: string;
+}
+
+export interface StyleParseResult {
+  success: boolean;
+  result?: {
+    name: string;
+    globalStyle: {
+      base: string | null;
+      additionalPrompt: string;
+    };
+    characterStyle: {
+      base: string;
+      additionalPrompt: string;
+    };
+    constraints: {
+      noText: boolean;
+      singleCut: boolean;
+      fullFrame: boolean;
+    };
+    confidence: number;
+    reasoning: string;
+  };
+  error?: string;
 }
 
 // ===== Electron API 타입 =====
@@ -579,6 +482,7 @@ export interface ElectronAPI {
   }>;
   testElevenLabs(voiceId?: string): Promise<{ success: boolean; message: string }>;
   validateApiKey(type: 'gemini' | 'elevenlabs', apiKey: string): Promise<boolean>;
+  parseStyle(request: StyleParseRequest): Promise<StyleParseResult>;
 
   // 프로젝트 관리 (향후)
   createProject(name: string): Promise<unknown>;

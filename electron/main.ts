@@ -51,19 +51,27 @@ const RENDERER_URL = process.env.VITE_DEV_SERVER_URL
 // ==================== 기본 설정 초기화 ====================
 
 function initializeDefaultSettings(): void {
-  // 환경변수에서 기본 API 키 로드 (electron-store에 없을 경우만)
-  const defaults = {
-    'geminiApiKey': process.env.VITE_GEMINI_API_KEY || '',
-    'elevenLabsApiKey': process.env.VITE_ELEVENLABS_API_KEY || '',
-    'elevenLabsVoiceId': process.env.VITE_ELEVENLABS_VOICE_ID || 'uyVNoMrnUku1dZyVEXwD'
-  };
+  // 개발 모드에서만 환경변수에서 API 키 로드
+  // 배포 버전에서는 사용자가 직접 입력해야 함
+  if (isDev) {
+    const devDefaults = {
+      'geminiApiKey': process.env.VITE_GEMINI_API_KEY || '',
+      'elevenLabsApiKey': process.env.VITE_ELEVENLABS_API_KEY || '',
+      'elevenLabsVoiceId': process.env.VITE_ELEVENLABS_VOICE_ID || 'uyVNoMrnUku1dZyVEXwD'
+    };
 
-  // 각 키에 대해, 저장된 값이 없으면 환경변수 값으로 설정
-  for (const [key, defaultValue] of Object.entries(defaults)) {
-    if (!store.get(key) && defaultValue) {
-      store.set(key, defaultValue);
-      logDebug('Settings', `Initialized ${key} from environment variable`);
+    // 각 키에 대해, 저장된 값이 없으면 환경변수 값으로 설정
+    for (const [key, defaultValue] of Object.entries(devDefaults)) {
+      if (!store.get(key) && defaultValue) {
+        store.set(key, defaultValue);
+        logDebug('Settings', `[DEV] Initialized ${key} from environment variable`);
+      }
     }
+  }
+
+  // 기본 음성 ID는 배포 버전에서도 설정
+  if (!store.get('elevenLabsVoiceId')) {
+    store.set('elevenLabsVoiceId', 'uyVNoMrnUku1dZyVEXwD');
   }
 }
 

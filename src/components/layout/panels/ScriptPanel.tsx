@@ -73,10 +73,16 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
               원문 보존
             </button>
             <button
-              className={`toggle-btn ${scriptMode === 'regenerate' ? 'active purple' : ''}`}
-              onClick={() => onScriptModeChange('regenerate')}
+              className={`toggle-btn ${scriptMode === 'rewrite' ? 'active purple' : ''}`}
+              onClick={() => onScriptModeChange('rewrite')}
             >
-              재생성
+              재작성
+            </button>
+            <button
+              className={`toggle-btn ${scriptMode === 'expand' ? 'active green' : ''}`}
+              onClick={() => onScriptModeChange('expand')}
+            >
+              확장
             </button>
           </div>
         </div>

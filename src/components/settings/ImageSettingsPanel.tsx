@@ -14,21 +14,18 @@ import {
   GripVertical, Check, X, Plus, RotateCcw, ImagePlus, Wand2
 } from 'lucide-react';
 import { useImageGenerationSettings } from '../../contexts/SettingsContext';
-import { PromptModule, DEFAULT_PROMPT_MODULES } from '../../types/settings';
+import { PromptModule, CORE_PROMPT_MODULES, GLOBAL_STYLE_PRESETS, GlobalStyleId } from '../../types/settings';
 import ReferenceImageManager from './ReferenceImageManager';
 import PromptBuilder from './PromptBuilder';
 
-// 스타일 프리셋
+// GLOBAL_STYLE_PRESETS를 UI 형식으로 변환 + 커스텀 옵션 추가
 const STYLE_PRESETS = [
-  { id: 'cinematic', name: '시네마틱', icon: '🎬', description: '영화 같은 분위기' },
-  { id: 'ghibli', name: '지브리', icon: '🍃', description: '스튜디오 지브리 스타일' },
-  { id: 'pixar', name: '픽사', icon: '🎨', description: '3D 애니메이션 스타일' },
-  { id: 'stickman', name: '스틱맨', icon: '🏃', description: '심플한 스틱맨 일러스트' },
-  { id: 'minimal', name: '미니멀', icon: '◻️', description: '깔끔한 미니멀 디자인' },
-  { id: 'webtoon', name: '웹툰', icon: '📱', description: '한국 웹툰 스타일' },
-  { id: 'watercolor', name: '수채화', icon: '💧', description: '수채화 기법' },
-  { id: 'retro', name: '레트로', icon: '📼', description: '레트로/빈티지 스타일' },
-  { id: 'realistic', name: '사실적', icon: '📷', description: '포토리얼리스틱' },
+  ...Object.entries(GLOBAL_STYLE_PRESETS).map(([id, preset]) => ({
+    id,
+    name: preset.label,
+    icon: preset.icon,
+    description: preset.prompt.slice(0, 30) + '...'
+  })),
   { id: 'custom', name: '커스텀', icon: '⚙️', description: '직접 프롬프트 작성' }
 ];
 
@@ -91,7 +88,7 @@ export const ImageSettingsPanel: React.FC<ImageSettingsPanelProps> = ({
 
   // 프롬프트 모듈 리셋
   const handleResetModules = useCallback(() => {
-    updateImageGeneration({ promptModules: DEFAULT_PROMPT_MODULES });
+    updateImageGeneration({ promptModules: CORE_PROMPT_MODULES });
   }, [updateImageGeneration]);
 
   // 활성화된 모듈 수

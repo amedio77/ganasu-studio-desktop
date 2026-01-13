@@ -1,58 +1,54 @@
 /**
- * Style Panel Component
+ * Style Panel Component (단순화 버전)
  *
- * 스타일 설정 패널
- * - 프리셋 스타일 선택
- * - 커스텀 스타일 추가
- * - 이미지 제약조건
- * - JSON 스타일 가져오기/내보내기
+ * Phase 4: 2-레벨 스타일 선택 UI
+ * - 전체 스타일 (화풍) 선택
+ * - 캐릭터 스타일 선택
+ * - 커스텀 스타일 관리는 SettingsPanel > 스타일 탭으로 이동
  */
 
-import React, { useState } from 'react';
-import { X, Palette, Plus, FileJson } from 'lucide-react';
+import React from 'react';
+import { X, Palette, Check } from 'lucide-react';
+import { useStyleSettings } from '../../../contexts/SettingsContext';
 import {
-  STYLE_PRESETS, CONSTRAINT_OPTIONS,
-  ImageConstraints, CustomStyle
-} from '../../../types';
+  GLOBAL_STYLE_PRESETS,
+  CHARACTER_STYLE_PRESETS,
+  GlobalStyleId,
+  CharacterStyleId
+} from '../../../types/settings';
 
 interface StylePanelProps {
-  stylePrompt: string;
-  onStyleChange: (prompt: string) => void;
-  customStyles: CustomStyle[];
-  onAddCustomStyle: (style: CustomStyle) => void;
-  onDeleteCustomStyle: (index: number) => void;
-  imageConstraints: ImageConstraints;
-  onConstraintToggle: (key: keyof ImageConstraints) => void;
   onClose: () => void;
-  onOpenJsonImport?: () => void;  // JSON 가져오기 모달 열기
 }
 
-export const StylePanel: React.FC<StylePanelProps> = ({
-  stylePrompt,
-  onStyleChange,
-  customStyles,
-  onAddCustomStyle,
-  onDeleteCustomStyle,
-  imageConstraints,
-  onConstraintToggle,
-  onClose,
-  onOpenJsonImport
-}) => {
-  const [isAddingStyle, setIsAddingStyle] = useState(false);
-  const [newStyleName, setNewStyleName] = useState('');
-  const [newStylePrompt, setNewStylePrompt] = useState('');
+export const StylePanel: React.FC<StylePanelProps> = ({ onClose }) => {
+  const {
+    globalStyleId,
+    characterStyleId,
+    customGlobalStyles,
+    customCharacters,
+    selectedCustomGlobalId,
+    selectedCustomCharacterId,
+    setGlobalStyle,
+    selectCustomGlobalStyle,
+    setCharacterStyle,
+    selectCustomCharacter
+  } = useStyleSettings();
 
-  const handleAddStyle = () => {
-    if (!newStyleName.trim() || !newStylePrompt.trim()) return;
+  // 현재 선택된 전체 스타일 확인
+  const isGlobalStyleSelected = (id: string, isCustom: boolean = false) => {
+    if (isCustom) {
+      return globalStyleId === 'custom' && selectedCustomGlobalId === id;
+    }
+    return globalStyleId === id;
+  };
 
-    onAddCustomStyle({
-      name: newStyleName.trim(),
-      prompt: newStylePrompt.trim()
-    });
-
-    setNewStyleName('');
-    setNewStylePrompt('');
-    setIsAddingStyle(false);
+  // 현재 선택된 캐릭터 스타일 확인
+  const isCharacterStyleSelected = (id: string, isCustom: boolean = false) => {
+    if (isCustom) {
+      return characterStyleId === 'custom' && selectedCustomCharacterId === id;
+    }
+    return characterStyleId === id;
   };
 
   return (
@@ -60,7 +56,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
       <div className="expand-panel-header">
         <div className="expand-panel-title">
           <Palette size={18} />
-          <span>스타일 설정</span>
+          <span>스타일 선택</span>
         </div>
         <button className="btn-icon sm" onClick={onClose}>
           <X size={16} />
@@ -68,119 +64,81 @@ export const StylePanel: React.FC<StylePanelProps> = ({
       </div>
 
       <div className="expand-panel-content">
-        {/* 프리셋 스타일 */}
+        {/* 전체 스타일 (화풍) 선택 */}
         <div className="panel-section">
-          <label className="section-label">프리셋</label>
-          <div className="style-grid">
-            {Object.entries(STYLE_PRESETS).map(([key, style]) => (
+          <label className="section-label">🎨 화풍</label>
+          <div className="style-grid-2level">
+            {Object.entries(GLOBAL_STYLE_PRESETS).map(([id, preset]) => (
               <button
-                key={key}
-                className={`style-chip-v2 ${stylePrompt === style.prompt ? 'active' : ''}`}
-                onClick={() => onStyleChange(style.prompt)}
+                key={id}
+                className={`style-chip-2level ${isGlobalStyleSelected(id) ? 'active' : ''}`}
+                onClick={() => setGlobalStyle(id as GlobalStyleId)}
+                title={preset.prompt.slice(0, 50) + '...'}
               >
-                {style.name}
+                <span className="style-icon">{preset.icon}</span>
+                <span className="style-name">{preset.label}</span>
+                {isGlobalStyleSelected(id) && <Check size={12} className="check-icon" />}
+              </button>
+            ))}
+
+            {/* 커스텀 전체 스타일 */}
+            {customGlobalStyles.map((style) => (
+              <button
+                key={style.id}
+                className={`style-chip-2level custom ${isGlobalStyleSelected(style.id, true) ? 'active' : ''}`}
+                onClick={() => selectCustomGlobalStyle(style.id)}
+                title={style.prompt.slice(0, 50) + '...'}
+              >
+                <span className="style-icon">🎨</span>
+                <span className="style-name">{style.name}</span>
+                {isGlobalStyleSelected(style.id, true) && <Check size={12} className="check-icon" />}
               </button>
             ))}
           </div>
         </div>
 
-        {/* 커스텀 스타일 */}
-        {customStyles.length > 0 && (
-          <div className="panel-section">
-            <label className="section-label">커스텀</label>
-            <div className="style-grid">
-              {customStyles.map((style, idx) => (
-                <div key={`custom-${idx}`} className="style-chip-wrapper-v2">
-                  <button
-                    className={`style-chip-v2 custom ${stylePrompt === style.prompt ? 'active' : ''}`}
-                    onClick={() => onStyleChange(style.prompt)}
-                  >
-                    {style.name}
-                  </button>
-                  <button
-                    className="style-delete-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteCustomStyle(idx);
-                    }}
-                  >
-                    <X size={10} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* 스타일 추가 버튼 / 폼 */}
+        {/* 캐릭터 스타일 선택 */}
         <div className="panel-section">
-          {isAddingStyle ? (
-            <div className="add-style-form-v2">
-              <input
-                type="text"
-                placeholder="스타일 이름"
-                value={newStyleName}
-                onChange={(e) => setNewStyleName(e.target.value)}
-                className="input-sm"
-              />
-              <textarea
-                placeholder="스타일 프롬프트 (영어 권장)"
-                value={newStylePrompt}
-                onChange={(e) => setNewStylePrompt(e.target.value)}
-                className="textarea-sm"
-              />
-              <div className="form-actions-row">
+          <label className="section-label">👤 캐릭터</label>
+          <div className="style-grid-2level">
+            {/* 없음을 맨 앞에, 나머지 프리셋 순서대로 */}
+            {['none', ...Object.keys(CHARACTER_STYLE_PRESETS).filter(k => k !== 'none')].map((id) => {
+              const preset = CHARACTER_STYLE_PRESETS[id as CharacterStyleId];
+              return (
                 <button
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setIsAddingStyle(false)}
+                  key={id}
+                  className={`style-chip-2level ${isCharacterStyleSelected(id) ? 'active' : ''}`}
+                  onClick={() => setCharacterStyle(id as CharacterStyleId)}
+                  title={preset.prompt ? preset.prompt.slice(0, 50) + '...' : '캐릭터 스타일 없음'}
                 >
-                  취소
+                  <span className="style-icon">{preset.icon}</span>
+                  <span className="style-name">{preset.label}</span>
+                  {isCharacterStyleSelected(id) && <Check size={12} className="check-icon" />}
                 </button>
-                <button
-                  className="btn btn-primary btn-sm"
-                  onClick={handleAddStyle}
-                >
-                  저장
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="style-action-buttons">
-              <button
-                className="btn btn-ghost btn-sm"
-                onClick={() => setIsAddingStyle(true)}
-              >
-                <Plus size={14} />
-                커스텀 추가
-              </button>
-              {onOpenJsonImport && (
-                <button
-                  className="btn btn-ghost btn-sm"
-                  onClick={onOpenJsonImport}
-                >
-                  <FileJson size={14} />
-                  JSON 스타일
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+              );
+            })}
 
-        {/* 이미지 제약조건 */}
-        <div className="panel-section">
-          <label className="section-label">이미지 옵션</label>
-          <div className="constraint-grid">
-            {CONSTRAINT_OPTIONS.map((option) => (
+            {/* 커스텀 캐릭터 */}
+            {customCharacters.map((char) => (
               <button
-                key={option.key}
-                className={`constraint-chip ${imageConstraints[option.key] ? 'active' : ''}`}
-                onClick={() => onConstraintToggle(option.key)}
-                title={option.description}
+                key={char.id}
+                className={`style-chip-2level custom ${isCharacterStyleSelected(char.id, true) ? 'active' : ''}`}
+                onClick={() => selectCustomCharacter(char.id)}
+                title={char.prompt || char.name}
               >
-                {option.label}
+                <span className="style-icon">👤</span>
+                <span className="style-name">{char.name}</span>
+                {isCharacterStyleSelected(char.id, true) && <Check size={12} className="check-icon" />}
               </button>
             ))}
           </div>
+        </div>
+
+        {/* 도움말 */}
+        <div className="panel-section">
+          <p className="section-hint">
+            💡 커스텀 스타일 추가/삭제는 설정 &gt; 스타일 탭에서 관리하세요.
+          </p>
         </div>
       </div>
     </div>

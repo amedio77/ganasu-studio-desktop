@@ -511,6 +511,92 @@ ${scriptModeGuide}
     }
   },
 
+  // Phase 7: 스마트 스타일 입력
+  async parseStyle(request: { type: 'text' | 'image'; content: string; imageData?: string }) {
+    console.log(`[Web Mock] Parsing style (${request.type})...`);
+
+    const { gemini: apiKey } = getApiKeys();
+    if (!apiKey) {
+      return { success: false, error: 'Gemini API key not configured' };
+    }
+
+    try {
+      let prompt: string;
+
+      if (request.type === 'text') {
+        prompt = `당신은 이미지 생성 스타일 분석 전문가입니다.
+사용자의 스타일 설명을 분석하여 구조화된 JSON으로 변환하세요.
+
+## 사용 가능한 전체 스타일 (화풍)
+- cinematic: 시네마틱 (영화 같은 시네마틱 스타일)
+- ghibli: 지브리 (스튜디오 지브리 애니메이션)
+- pixar: 픽사 (픽사 3D 애니메이션)
+- watercolor: 수채화 (수채화 스타일)
+- minimal: 미니멀 (미니멀 플랫 디자인)
+- webtoon: 웹툰 (한국 웹툰 스타일)
+- retro: 레트로 (레트로/픽셀아트)
+- realistic: 실사 (실사/포토리얼리스틱)
+
+## 사용 가능한 캐릭터 스타일
+- stickman, paperbag, cat, tiger, fox, none
+
+## 입력
+"${request.content}"
+
+## 출력 형식 (JSON만 출력)
+{
+  "name": "스타일 이름 (한글, 2-6글자)",
+  "globalStyle": { "base": "프리셋ID 또는 null", "additionalPrompt": "영어 프롬프트" },
+  "characterStyle": { "base": "프리셋ID 또는 none", "additionalPrompt": "영어" },
+  "constraints": { "noText": true, "singleCut": true, "fullFrame": true },
+  "confidence": 0.0-1.0,
+  "reasoning": "판단 근거 (한글)"
+}`;
+      } else {
+        // 이미지 분석 - 현재는 텍스트 기반으로 처리
+        prompt = `이미지 스타일 분석: "${request.content || '이 스타일 분석'}"
+JSON 형식으로 출력: { name, globalStyle: {base, additionalPrompt}, characterStyle: {base, additionalPrompt}, constraints, confidence, reasoning }`;
+      }
+
+      // Gemini REST API 직접 호출
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.7 }
+          })
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`API error: ${response.status}`);
+      }
+
+      const data = await response.json();
+      const responseText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+
+      // JSON 추출
+      const jsonMatch = responseText.match(/```(?:json)?\s*([\s\S]*?)```/) ||
+                       [null, responseText.trim()];
+      const jsonStr = jsonMatch[1]?.trim();
+
+      if (jsonStr && jsonStr.startsWith('{')) {
+        const parsed = JSON.parse(jsonStr);
+        return { success: true, result: parsed };
+      }
+
+      return { success: false, error: 'Failed to parse response' };
+
+    } catch (error: unknown) {
+      console.error('[Web Mock] Style parsing failed:', error);
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      return { success: false, error: message };
+    }
+  },
+
   // === 프로젝트 관리 (localStorage) ===
   async createProject(name: string) {
     const id = `project_${Date.now()}`;

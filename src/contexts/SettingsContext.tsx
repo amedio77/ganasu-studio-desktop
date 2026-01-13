@@ -26,10 +26,20 @@ import {
   DeepPartial,
   DEFAULT_UNIFIED_SETTINGS,
   ContentTypeSettings,
+  ProductionSettings,
   ImageGenerationSettings,
   AudioSettings,
   VideoOutputSettings,
-  migrateSettings
+  ApiSettings,
+  migrateSettings,
+  StyleSettings,
+  GlobalStyleId,
+  CharacterStyleId,
+  CustomGlobalStyle,
+  CustomCharacter,
+  DEFAULT_STYLE_SETTINGS,
+  DEFAULT_PRODUCTION,
+  DEFAULT_API_SETTINGS
 } from '../types/settings';
 
 // ============================================================
@@ -417,9 +427,11 @@ interface SettingsContextValue {
 
   // 카테고리별 업데이트 (편의 메서드)
   updateContentType: (updates: DeepPartial<ContentTypeSettings>) => void;
+  updateProduction: (updates: DeepPartial<ProductionSettings>) => void;
   updateImageGeneration: (updates: DeepPartial<ImageGenerationSettings>) => void;
   updateAudio: (updates: DeepPartial<AudioSettings>) => void;
   updateVideoOutput: (updates: DeepPartial<VideoOutputSettings>) => void;
+  updateApi: (updates: DeepPartial<ApiSettings>) => void;
 
   // 프로파일 관리
   setActiveProfile: (profileId: string | null) => void;
@@ -475,6 +487,13 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         const savedSettings = await window.electronAPI.storeGet<UnifiedSettings | null>('unified_settings', null);
         const savedProfiles = await window.electronAPI.storeGet<SettingsProfile[]>('settings_profiles', []);
 
+        // 루트 레벨 API 키 로드 (.env.local에서 main.ts가 저장한 키들)
+        const [rootGeminiKey, rootElevenLabsKey, rootElevenLabsVoiceId] = await Promise.all([
+          window.electronAPI.storeGet<string>('geminiApiKey', ''),
+          window.electronAPI.storeGet<string>('elevenLabsApiKey', ''),
+          window.electronAPI.storeGet<string>('elevenLabsVoiceId', '')
+        ]);
+
         let globalSettings: UnifiedSettings;
 
         if (savedSettings) {
@@ -490,8 +509,47 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
           const legacySettings = await loadLegacySettings();
           if (legacySettings) {
             globalSettings = migrateSettings(legacySettings, '1.0.0');
+            // 마이그레이션 후 새 설정 저장 및 레거시 키 정리
+            await window.electronAPI.storeSet('unified_settings', globalSettings);
+            await cleanupLegacyKeys();
           } else {
             globalSettings = DEFAULT_UNIFIED_SETTINGS;
+          }
+        }
+
+        // 루트 레벨 API 키가 있고 unified_settings에 없으면 병합
+        if (rootGeminiKey || rootElevenLabsKey) {
+          const currentApi = globalSettings.api || DEFAULT_API_SETTINGS;
+          const needsUpdate = (!currentApi.geminiApiKey && rootGeminiKey) ||
+                              (!currentApi.elevenLabsApiKey && rootElevenLabsKey);
+
+          if (needsUpdate) {
+            globalSettings = {
+              ...globalSettings,
+              api: {
+                ...currentApi,
+                geminiApiKey: currentApi.geminiApiKey || rootGeminiKey,
+                elevenLabsApiKey: currentApi.elevenLabsApiKey || rootElevenLabsKey
+              }
+            };
+
+            // Voice ID도 audio 설정에 병합
+            if (rootElevenLabsVoiceId && globalSettings.audio) {
+              globalSettings = {
+                ...globalSettings,
+                audio: {
+                  ...globalSettings.audio,
+                  tts: {
+                    ...globalSettings.audio.tts,
+                    voiceId: globalSettings.audio.tts?.voiceId || rootElevenLabsVoiceId
+                  }
+                }
+              };
+            }
+
+            // 업데이트된 설정 저장
+            await window.electronAPI.storeSet('unified_settings', globalSettings);
+            console.log('[Settings] API keys migrated from root level to unified_settings');
           }
         }
 
@@ -542,15 +600,61 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     }
   };
 
+  // 레거시 키 정리 (마이그레이션 후 호출)
+  const cleanupLegacyKeys = async (): Promise<void> => {
+    if (!window.electronAPI) return;
+
+    // 레거시 키들을 null로 설정하여 정리
+    // Note: electron-store는 delete 메서드가 없으므로 null 설정으로 대체
+    const legacyKeys = [
+      'style_prompt',
+      'custom_styles',
+      'image_constraints',
+      'additional_prompt',
+      'target_scenes',
+      'script_mode'
+    ];
+
+    try {
+      await Promise.all(
+        legacyKeys.map(key => window.electronAPI.storeSet(key, null))
+      );
+      console.log('[Settings] Legacy keys cleaned up after migration');
+    } catch (error) {
+      console.warn('[Settings] Failed to cleanup legacy keys:', error);
+    }
+  };
+
   // 설정 저장
   const saveSettings = useCallback(async () => {
     if (!window.electronAPI) return;
 
     try {
+      // 디버깅: 저장되는 캐릭터 스타일 확인
+      const charStyleId = state.global.imageGeneration?.styleSettings?.characterStyleId;
+      console.log('[Settings] Saving settings, characterStyleId:', charStyleId);
+
+      // unified_settings 저장
       await Promise.all([
         window.electronAPI.storeSet('unified_settings', state.global),
         window.electronAPI.storeSet('settings_profiles', state.profiles)
       ]);
+
+      // API 키는 루트 레벨에도 저장 (api-handlers.ts가 루트 레벨에서 읽음)
+      const apiKeys = state.global.api;
+      if (apiKeys) {
+        const rootKeyUpdates: Promise<boolean>[] = [];
+        if (apiKeys.geminiApiKey !== undefined) {
+          rootKeyUpdates.push(window.electronAPI.storeSet('geminiApiKey', apiKeys.geminiApiKey));
+        }
+        if (apiKeys.elevenLabsApiKey !== undefined) {
+          rootKeyUpdates.push(window.electronAPI.storeSet('elevenLabsApiKey', apiKeys.elevenLabsApiKey));
+        }
+        if (rootKeyUpdates.length > 0) {
+          await Promise.all(rootKeyUpdates);
+          console.log('[Settings] API keys synced to root level');
+        }
+      }
 
       dispatch({ type: 'MARK_CLEAN' });
     } catch (error) {
@@ -585,6 +689,11 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     updateSetting('contentType', newSettings);
   }, [state.merged.contentType, updateSetting]);
 
+  const updateProduction = useCallback((updates: DeepPartial<ProductionSettings>) => {
+    const newSettings = deepMerge(state.merged.production, updates);
+    updateSetting('production', newSettings);
+  }, [state.merged.production, updateSetting]);
+
   const updateImageGeneration = useCallback((updates: DeepPartial<ImageGenerationSettings>) => {
     const newSettings = deepMerge(state.merged.imageGeneration, updates);
     updateSetting('imageGeneration', newSettings);
@@ -599,6 +708,12 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     const newSettings = deepMerge(state.merged.videoOutput, updates);
     updateSetting('videoOutput', newSettings);
   }, [state.merged.videoOutput, updateSetting]);
+
+  const updateApi = useCallback((updates: DeepPartial<ApiSettings>) => {
+    const currentApi = state.merged.api || DEFAULT_API_SETTINGS;
+    const newSettings = deepMerge(currentApi, updates);
+    updateSetting('api', newSettings);
+  }, [state.merged.api, updateSetting]);
 
   // 프로파일 관리
   const setActiveProfile = useCallback((profileId: string | null) => {
@@ -743,9 +858,11 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     updateSetting,
     resetSetting,
     updateContentType,
+    updateProduction,
     updateImageGeneration,
     updateAudio,
     updateVideoOutput,
+    updateApi,
     setActiveProfile,
     createProfile,
     saveProfile,
@@ -768,9 +885,11 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     updateSetting,
     resetSetting,
     updateContentType,
+    updateProduction,
     updateImageGeneration,
     updateAudio,
     updateVideoOutput,
+    updateApi,
     setActiveProfile,
     createProfile,
     saveProfile,
@@ -838,6 +957,55 @@ export function useContentTypeSettings() {
 }
 
 /**
+ * 제작 설정 훅
+ */
+export function useProductionSettings() {
+  const { settings, updateProduction } = useSettings();
+  return {
+    production: settings.production,
+    updateProduction,
+    // 편의 함수들
+    setTargetSceneCount: useCallback((value: number) => {
+      updateProduction({ targetSceneCount: value });
+    }, [updateProduction]),
+    setTargetDuration: useCallback((value: number) => {
+      updateProduction({ targetDuration: value });
+    }, [updateProduction]),
+    setSubtitlesPerScene: useCallback((value: string) => {
+      updateProduction({ subtitlesPerScene: value });
+    }, [updateProduction]),
+    setScriptMode: useCallback((value: 'preserve' | 'rewrite' | 'expand') => {
+      updateProduction({ scriptMode: value });
+    }, [updateProduction]),
+    setEnableAudio: useCallback((value: boolean) => {
+      updateProduction({ enableAudio: value });
+    }, [updateProduction]),
+    setEnableSubtitle: useCallback((value: boolean) => {
+      updateProduction({ enableSubtitle: value });
+    }, [updateProduction])
+  };
+}
+
+/**
+ * API 설정 훅
+ */
+export function useApiSettings() {
+  const { settings, updateApi } = useSettings();
+  const api = settings.api || DEFAULT_API_SETTINGS;
+  return {
+    api,
+    updateApi,
+    // 편의 함수들
+    setGeminiApiKey: useCallback((value: string) => {
+      updateApi({ geminiApiKey: value });
+    }, [updateApi]),
+    setElevenLabsApiKey: useCallback((value: string) => {
+      updateApi({ elevenLabsApiKey: value });
+    }, [updateApi])
+  };
+}
+
+/**
  * 이미지 생성 설정 훅
  */
 export function useImageGenerationSettings() {
@@ -867,6 +1035,210 @@ export function useVideoOutputSettings() {
   return {
     videoOutput: settings.videoOutput,
     updateVideoOutput
+  };
+}
+
+/**
+ * 2-레벨 스타일 설정 훅 (v3.0)
+ * 전체 스타일(화풍)과 캐릭터 스타일을 분리하여 관리
+ */
+export function useStyleSettings() {
+  const { settings, updateImageGeneration } = useSettings();
+
+  // 현재 스타일 설정 (없으면 기본값)
+  const styleSettings = useMemo(() =>
+    settings.imageGeneration.styleSettings || DEFAULT_STYLE_SETTINGS,
+    [settings.imageGeneration.styleSettings]
+  );
+
+  // 전체 스타일 변경
+  const setGlobalStyle = useCallback((styleId: GlobalStyleId | 'custom') => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        globalStyleId: styleId
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  // 커스텀 전체 스타일 선택
+  const selectCustomGlobalStyle = useCallback((customId: string) => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        globalStyleId: 'custom',
+        selectedCustomGlobalId: customId
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  // 캐릭터 스타일 변경
+  const setCharacterStyle = useCallback((styleId: CharacterStyleId | 'custom') => {
+    console.log('[StyleSettings] setCharacterStyle called:', {
+      from: styleSettings.characterStyleId,
+      to: styleId
+    });
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        characterStyleId: styleId
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  // 커스텀 캐릭터 선택
+  const selectCustomCharacter = useCallback((customId: string) => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        characterStyleId: 'custom',
+        selectedCustomCharacterId: customId
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  // 커스텀 전체 스타일 추가
+  const addCustomGlobalStyle = useCallback((style: Omit<CustomGlobalStyle, 'id' | 'createdAt' | 'updatedAt'>) => {
+    const now = new Date().toISOString();
+    const newStyle: CustomGlobalStyle = {
+      ...style,
+      id: `custom-global-${Date.now()}`,
+      createdAt: now,
+      updatedAt: now
+    };
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        customGlobalStyles: [...styleSettings.customGlobalStyles, newStyle]
+      }
+    });
+    return newStyle;
+  }, [styleSettings, updateImageGeneration]);
+
+  // 커스텀 전체 스타일 삭제
+  const removeCustomGlobalStyle = useCallback((id: string) => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        customGlobalStyles: styleSettings.customGlobalStyles.filter(s => s.id !== id),
+        // 삭제된 스타일이 선택되어 있었으면 기본값으로
+        ...(styleSettings.selectedCustomGlobalId === id && {
+          globalStyleId: 'cinematic' as GlobalStyleId,
+          selectedCustomGlobalId: undefined
+        })
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  // 커스텀 전체 스타일 수정 (Phase 6)
+  const updateCustomGlobalStyle = useCallback((id: string, updates: Partial<Omit<CustomGlobalStyle, 'id' | 'createdAt'>>) => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        customGlobalStyles: styleSettings.customGlobalStyles.map(s =>
+          s.id === id ? { ...s, ...updates, updatedAt: new Date().toISOString() } : s
+        )
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  // 커스텀 캐릭터 추가
+  const addCustomCharacter = useCallback((character: Omit<CustomCharacter, 'id' | 'createdAt' | 'updatedAt'>) => {
+    const now = new Date().toISOString();
+    const newCharacter: CustomCharacter = {
+      ...character,
+      id: `custom-char-${Date.now()}`,
+      createdAt: now,
+      updatedAt: now
+    };
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        customCharacters: [...styleSettings.customCharacters, newCharacter]
+      }
+    });
+    return newCharacter;
+  }, [styleSettings, updateImageGeneration]);
+
+  // 커스텀 캐릭터 삭제
+  const removeCustomCharacter = useCallback((id: string) => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        customCharacters: styleSettings.customCharacters.filter(c => c.id !== id),
+        // 삭제된 캐릭터가 선택되어 있었으면 기본값으로
+        ...(styleSettings.selectedCustomCharacterId === id && {
+          characterStyleId: 'none' as CharacterStyleId,
+          selectedCustomCharacterId: undefined
+        })
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  // 커스텀 캐릭터 수정 (Phase 6)
+  const updateCustomCharacter = useCallback((id: string, updates: Partial<Omit<CustomCharacter, 'id' | 'createdAt'>>) => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        customCharacters: styleSettings.customCharacters.map(c =>
+          c.id === id ? { ...c, ...updates, updatedAt: new Date().toISOString() } : c
+        )
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  // 제약조건 업데이트
+  const updateConstraints = useCallback((constraints: Partial<StyleSettings['constraints']>) => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        constraints: {
+          ...styleSettings.constraints,
+          ...constraints
+        }
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  // 추가 프롬프트 설정
+  const setAdditionalPrompt = useCallback((prompt: string) => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        additionalPrompt: prompt
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  return {
+    // 현재 설정
+    styleSettings,
+
+    // 전체 스타일 (화풍)
+    globalStyleId: styleSettings.globalStyleId,
+    selectedCustomGlobalId: styleSettings.selectedCustomGlobalId,
+    customGlobalStyles: styleSettings.customGlobalStyles,
+    setGlobalStyle,
+    selectCustomGlobalStyle,
+    addCustomGlobalStyle,
+    removeCustomGlobalStyle,
+    updateCustomGlobalStyle,
+
+    // 캐릭터 스타일
+    characterStyleId: styleSettings.characterStyleId,
+    selectedCustomCharacterId: styleSettings.selectedCustomCharacterId,
+    customCharacters: styleSettings.customCharacters,
+    setCharacterStyle,
+    selectCustomCharacter,
+    addCustomCharacter,
+    removeCustomCharacter,
+    updateCustomCharacter,
+
+    // 제약조건 및 추가 옵션
+    constraints: styleSettings.constraints,
+    updateConstraints,
+    additionalPrompt: styleSettings.additionalPrompt,
+    setAdditionalPrompt
   };
 }
 

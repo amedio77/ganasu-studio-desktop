@@ -1,48 +1,24 @@
 /**
- * 참조 이미지 매니저 컴포넌트
+ * 참조 이미지 매니저 컴포넌트 (단순화 버전)
  *
- * - 캐릭터, 배경, 스타일, 오브젝트별 참조 이미지 관리
+ * Phase 3 리팩토링: 캐릭터 참조 이미지만 관리
+ * - 화풍/스타일은 GLOBAL_STYLE_PRESETS로 대체 (types/settings.ts)
+ * - 배경/오브젝트 카테고리는 거의 사용되지 않아 제거
+ *
+ * 기능:
+ * - 캐릭터 참조 이미지 관리
  * - 드래그 앤 드롭 업로드
- * - 참조 강도 조절
  * - 썸네일 프리뷰
  */
 
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  ImagePlus, Trash2, User, Mountain, Palette, Box,
-  ChevronDown, ChevronUp, Eye, EyeOff, Settings, Loader2, Sparkles
+  ImagePlus, Trash2, User,
+  ChevronDown, ChevronUp, EyeOff, Loader2, Sparkles
 } from 'lucide-react';
 import { useImageGenerationSettings } from '../../contexts/SettingsContext';
 import { ReferenceImage, ReferenceImageType, ReferenceImagePool } from '../../types/settings';
-
-// 샘플 스타일 참조 이미지 정보
-const SAMPLE_STYLE_IMAGES = [
-  {
-    name: '시네마틱',
-    color1: '#1a1a2e',
-    color2: '#16213e',
-    icon: '🎬'
-  },
-  {
-    name: '지브리',
-    color1: '#87CEEB',
-    color2: '#98D8C8',
-    icon: '🍃'
-  },
-  {
-    name: '픽사',
-    color1: '#FF6B6B',
-    color2: '#4ECDC4',
-    icon: '🎨'
-  },
-  {
-    name: '수채화',
-    color1: '#E8D5B7',
-    color2: '#B8D4E3',
-    icon: '💧'
-  }
-];
 
 // 샘플 캐릭터 참조 이미지 (스틱맨 캐릭터들)
 const SAMPLE_CHARACTER_IMAGES = [
@@ -55,77 +31,15 @@ const SAMPLE_CHARACTER_IMAGES = [
   { name: '백호', file: '/image/whitetiger-stickman.png' }
 ];
 
-// Canvas API로 PNG 플레이스홀더 이미지 생성 (Gemini API 호환)
-const createPlaceholderImage = (name: string, color1: string, color2: string, icon: string): Promise<string> => {
-  return new Promise((resolve) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 200;
-    canvas.height = 200;
-    const ctx = canvas.getContext('2d');
-
-    if (!ctx) {
-      // Fallback: 단색 이미지
-      resolve('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
-      return;
-    }
-
-    // 그라데이션 배경
-    const gradient = ctx.createLinearGradient(0, 0, 200, 200);
-    gradient.addColorStop(0, color1);
-    gradient.addColorStop(1, color2);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 200, 200);
-
-    // 아이콘 (이모지)
-    ctx.font = '48px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(icon, 100, 80);
-
-    // 텍스트 (이름)
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillStyle = 'white';
-    ctx.shadowColor = 'rgba(0,0,0,0.5)';
-    ctx.shadowBlur = 4;
-    ctx.fillText(name, 100, 140);
-
-    // PNG로 변환
-    resolve(canvas.toDataURL('image/png'));
-  });
-};
-
-// 카테고리 정의
-const CATEGORIES: {
-  id: ReferenceImageType;
-  name: string;
-  icon: React.ReactNode;
-  description: string;
-}[] = [
-  {
-    id: 'character',
+// 카테고리 정의 - 캐릭터만 주로 사용
+// Note: 화풍/스타일은 GLOBAL_STYLE_PRESETS로 대체됨 (types/settings.ts)
+const CATEGORY_INFO = {
+  character: {
     name: '캐릭터',
     icon: <User size={16} />,
     description: '등장인물 참조 이미지'
-  },
-  {
-    id: 'background',
-    name: '배경',
-    icon: <Mountain size={16} />,
-    description: '씬 배경 참조 이미지'
-  },
-  {
-    id: 'style',
-    name: '스타일',
-    icon: <Palette size={16} />,
-    description: '화풍 및 스타일 참조'
-  },
-  {
-    id: 'object',
-    name: '오브젝트',
-    icon: <Box size={16} />,
-    description: '특정 사물 참조 이미지'
   }
-];
+} as const;
 
 interface ReferenceImageManagerProps {
   expanded?: boolean;
@@ -139,7 +53,8 @@ export const ReferenceImageManager: React.FC<ReferenceImageManagerProps> = ({
   const referenceImages = imageGeneration.referenceImages;
 
   const [isExpanded, setIsExpanded] = useState(expanded);
-  const [activeCategory, setActiveCategory] = useState<ReferenceImageType>('character');
+  // Phase 3: 캐릭터 카테고리만 사용 (다른 카테고리는 레거시 데이터 유지만)
+  const activeCategory: ReferenceImageType = 'character';
   const [isUploading, setIsUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
@@ -239,12 +154,8 @@ export const ReferenceImageManager: React.FC<ReferenceImageManagerProps> = ({
     }
   };
 
-  // 총 이미지 수
-  const totalImages =
-    referenceImages.characters.length +
-    referenceImages.backgrounds.length +
-    referenceImages.styles.length +
-    referenceImages.objects.length;
+  // 총 이미지 수 (캐릭터만)
+  const totalImages = referenceImages.characters.length;
 
   // 이미지 추가
   const handleAddImage = useCallback(async (file: File, type: ReferenceImageType) => {
@@ -371,44 +282,6 @@ export const ReferenceImageManager: React.FC<ReferenceImageManagerProps> = ({
     });
   }, [referenceImages, updateImageGeneration]);
 
-  // 샘플 스타일 이미지 추가 (PNG로 생성)
-  const handleAddSampleStyleImages = useCallback(async () => {
-    setIsUploading(true);
-
-    try {
-      const newStyleImages: ReferenceImage[] = [];
-
-      for (let index = 0; index < SAMPLE_STYLE_IMAGES.length; index++) {
-        const sample = SAMPLE_STYLE_IMAGES[index];
-        const imageData = await createPlaceholderImage(sample.name, sample.color1, sample.color2, sample.icon);
-
-        newStyleImages.push({
-          id: `sample-style-${Date.now()}-${index}`,
-          type: 'style' as ReferenceImageType,
-          name: sample.name,
-          imageData,
-          thumbnail: imageData,
-          enabled: true,
-          createdAt: new Date().toISOString()
-        });
-      }
-
-      updateImageGeneration({
-        referenceImages: {
-          ...referenceImages,
-          styles: [...referenceImages.styles, ...newStyleImages]
-        }
-      });
-
-      // 스타일 카테고리로 이동
-      setActiveCategory('style');
-    } catch (error) {
-      console.error('샘플 스타일 이미지 생성 실패:', error);
-    } finally {
-      setIsUploading(false);
-    }
-  }, [referenceImages, updateImageGeneration]);
-
   // 샘플 캐릭터 이미지 추가 (중복 체크, base64 변환)
   const handleAddSampleCharacterImages = useCallback(async () => {
     // 이미 추가된 샘플 캐릭터 이름 목록
@@ -472,9 +345,6 @@ export const ReferenceImageManager: React.FC<ReferenceImageManagerProps> = ({
             characters: [...referenceImages.characters, ...newCharacterImages]
           }
         });
-
-        // 캐릭터 카테고리로 이동
-        setActiveCategory('character');
 
         // 추가된 캐릭터 알림
         const addedNames = newCharacterImages.map(c => c.name).join(', ');
@@ -559,43 +429,23 @@ export const ReferenceImageManager: React.FC<ReferenceImageManagerProps> = ({
             </div>
           )}
 
-          {/* 샘플 이미지 추가 버튼들 */}
-          <div className="rim-sample-buttons">
-              {referenceImages.characters.length === 0 && (
-                <button
-                  className="btn-secondary rim-sample-btn"
-                  onClick={handleAddSampleCharacterImages}
-                >
-                  <Sparkles size={14} />
-                  샘플 캐릭터 추가
-                </button>
-              )}
-              {referenceImages.styles.length === 0 && (
-                <button
-                  className="btn-secondary rim-sample-btn"
-                  onClick={handleAddSampleStyleImages}
-                >
-                  <Sparkles size={14} />
-                  샘플 스타일 추가
-                </button>
-              )}
-            </div>
-
-          {/* 카테고리 탭 */}
-          <div className="rim-categories">
-            {CATEGORIES.map(cat => (
+          {/* 샘플 캐릭터 추가 버튼 */}
+          {referenceImages.characters.length === 0 && (
+            <div className="rim-sample-buttons">
               <button
-                key={cat.id}
-                className={`rim-category-btn ${activeCategory === cat.id ? 'active' : ''}`}
-                onClick={() => setActiveCategory(cat.id)}
+                className="btn-secondary rim-sample-btn"
+                onClick={handleAddSampleCharacterImages}
               >
-                {cat.icon}
-                <span>{cat.name}</span>
-                <span className="category-count">
-                  {getCategoryImages(cat.id).length}
-                </span>
+                <Sparkles size={14} />
+                샘플 캐릭터 추가
               </button>
-            ))}
+            </div>
+          )}
+
+          {/* 카테고리 라벨 (캐릭터만) */}
+          <div className="rim-category-label">
+            <User size={16} />
+            <span>캐릭터 참조 이미지</span>
           </div>
 
           {/* 업로드 영역 */}
@@ -692,7 +542,7 @@ export const ReferenceImageManager: React.FC<ReferenceImageManagerProps> = ({
             </div>
           ) : (
             <div className="rim-empty">
-              <span>{CATEGORIES.find(c => c.id === activeCategory)?.description}</span>
+              <span>{CATEGORY_INFO.character.description}</span>
               <span className="rim-empty-hint">
                 위 영역을 클릭하여 이미지를 추가하세요
               </span>

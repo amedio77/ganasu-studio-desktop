@@ -17,15 +17,21 @@ import {
 } from 'lucide-react';
 import {
   Scene, Subtitle, MotionType, TransitionType, ScriptMode,
-  ImageConstraints, StyleConfig, CustomStyle,
-  DEFAULT_CONSTRAINTS,
-  STYLE_PRESETS, MOTION_OPTIONS, TRANSITION_OPTIONS, TTS_VOICES,
-  DEFAULT_STYLE, buildImagePrompt,
-  ScriptAnalysisResult
+  ImageConstraints, ScriptAnalysisResult,
+  EffectPreset, DEFAULT_EFFECT_PRESETS, MOTION_OPTIONS, TRANSITION_OPTIONS
 } from './types';
+import { buildStylePrompt } from './types/settings';
 import { SettingsPanel } from './components/settings';
-import { useImageGenerationSettings, useContentTypeSettings, useVideoOutputSettings } from './contexts/SettingsContext';
-import { buildImagePromptWithSettings, buildImagePromptLegacy } from './utils/promptBuilder';
+import {
+  useImageGenerationSettings,
+  useContentTypeSettings,
+  useVideoOutputSettings,
+  useProductionSettings,
+  useApiSettings,
+  useStyleSettings,
+  useAudioSettings
+} from './contexts/SettingsContext';
+import { buildImagePromptWithSettings } from './utils/promptBuilder';
 import {
   debugImageGenerationState,
   debugBuildPromptResult,
@@ -36,7 +42,7 @@ import { logger, logInfo, logError, logWarn, logDebug } from './utils/logger';
 // New Layout Components
 import {
   NavigationRail, PanelType, WorkflowBar, WorkflowStep, ActionBar,
-  ScriptPanel, StylePanel, ReferencesPanel, SettingsPanel2
+  ScriptPanel, StylePanel, ReferencesPanel
 } from './components/layout';
 // Extracted Components
 import { GuideModal } from './components/GuideModal';
@@ -44,6 +50,8 @@ import { SceneEditor } from './components/SceneEditor';
 import { ProjectManager, ProjectSummary } from './components/ProjectManager';
 import StepRegeneration from './components/StepRegeneration';
 import { StyleImportModal } from './components/StyleImportModal';
+import { BatchEffectsPanel } from './components/BatchEffectsPanel';
+import { ImageLightbox } from './components/ImageLightbox';
 
 // 스크립트 분석 결과 씬 타입
 type AnalysisScene = NonNullable<ScriptAnalysisResult['scenes']>[number];
@@ -88,38 +96,95 @@ export default function App() {
   const [isSaving, setIsSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
-  // === API 키 ===
-  const [geminiApiKey, setGeminiApiKey] = useState('');
-  const [elApiKey, setElApiKey] = useState('');
-  const [voiceId, setVoiceId] = useState('uyVNoMrnUku1dZyVEXwD');
+  // === API 키 (Context에서 관리) ===
+  const { api, setGeminiApiKey, setElevenLabsApiKey } = useApiSettings();
+  const geminiApiKey = api.geminiApiKey || '';
+  const elApiKey = api.elevenLabsApiKey || '';
   const [elStatus, setElStatus] = useState<'idle' | 'loading' | 'ok' | 'fail'>('idle');
+
+  // === 오디오 설정 (Context에서 관리) ===
+  const { audio, updateAudio } = useAudioSettings();
+  const voiceId = audio.tts.voiceId;
+  const setVoiceId = useCallback((id: string) => {
+    updateAudio({ tts: { ...audio.tts, voiceId: id } });
+  }, [audio.tts, updateAudio]);
 
   // === 대본 & 씬 ===
   const [script, setScript] = useState('');
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null);
 
-  // === 스타일 설정 ===
-  const [stylePrompt, setStylePrompt] = useState(DEFAULT_STYLE);
-  const [customStyles, setCustomStyles] = useState<CustomStyle[]>([]);
-  const [isAddingStyle, setIsAddingStyle] = useState(false);
-  const [newStyleName, setNewStyleName] = useState('');
-  const [newStylePrompt, setNewStylePrompt] = useState('');
-  const [additionalPrompt, setAdditionalPrompt] = useState('');
-  const [imageConstraints, setImageConstraints] = useState<ImageConstraints>(DEFAULT_CONSTRAINTS);
+  // === 스타일 설정 (Context + 레거시 호환) ===
+  const {
+    styleSettings,
+    globalStyleId,
+    characterStyleId,
+    customGlobalStyles,
+    customCharacters,
+    constraints: styleConstraints,
+    additionalPrompt: styleAdditionalPrompt,
+    setGlobalStyle,
+    setCharacterStyle,
+    addCustomGlobalStyle,
+    removeCustomGlobalStyle,
+    addCustomCharacter,
+    removeCustomCharacter,
+    updateConstraints,
+    setAdditionalPrompt: setStyleAdditionalPrompt
+  } = useStyleSettings();
+
+  // 스타일 프롬프트 (2-레벨 스타일 시스템에서 빌드)
+  const stylePrompt = useMemo(() => {
+    console.log('[App] Building stylePrompt, characterStyleId:', styleSettings.characterStyleId);
+    const result = buildStylePrompt(styleSettings) || '';
+    console.log('[App] stylePrompt result:', result.substring(0, 200) + (result.length > 200 ? '...' : ''));
+    return result;
+  }, [styleSettings]);
+
+  // 레거시 additionalPrompt (새 시스템으로 연결)
+  const additionalPrompt = styleAdditionalPrompt;
+  const setAdditionalPrompt = setStyleAdditionalPrompt;
+
+  // 레거시 imageConstraints (새 시스템으로 연결)
+  const imageConstraints: ImageConstraints = useMemo(() => ({
+    singleCut: styleConstraints.singleCut,
+    noText: styleConstraints.noText,
+    cinematicBg: true,
+    koreanCharacters: false,
+    nightMood: false,
+    vibrantColors: true
+  }), [styleConstraints]);
+
+  const setImageConstraints = useCallback((value: ImageConstraints | ((prev: ImageConstraints) => ImageConstraints)) => {
+    const newConstraints = typeof value === 'function' ? value(imageConstraints) : value;
+    updateConstraints({
+      singleCut: newConstraints.singleCut,
+      noText: newConstraints.noText,
+      fullFrame: styleConstraints.fullFrame
+    });
+  }, [imageConstraints, styleConstraints.fullFrame, updateConstraints]);
 
   // === 새로운 이미지 생성 설정 (SettingsContext) ===
   const { imageGeneration } = useImageGenerationSettings();
   const { contentType } = useContentTypeSettings();
   const { videoOutput } = useVideoOutputSettings();
 
-  // === 제작 설정 ===
-  const [targetSceneCount, setTargetSceneCount] = useState(0);
-  const [targetDuration, setTargetDuration] = useState(0);
-  const [subtitlesPerScene, setSubtitlesPerScene] = useState('3-8');
-  const [scriptMode, setScriptMode] = useState<ScriptMode>('preserve');
-  const [enableAudio, setEnableAudio] = useState(true);
-  const [enableSubtitle, setEnableSubtitle] = useState(true);
+  // === 제작 설정 (Context에서 관리) ===
+  const {
+    production,
+    setTargetSceneCount,
+    setTargetDuration,
+    setSubtitlesPerScene,
+    setScriptMode,
+    setEnableAudio,
+    setEnableSubtitle
+  } = useProductionSettings();
+  const targetSceneCount = production.targetSceneCount;
+  const targetDuration = production.targetDuration;
+  const subtitlesPerScene = production.subtitlesPerScene;
+  const scriptMode = production.scriptMode;
+  const enableAudio = production.enableAudio;
+  const enableSubtitle = production.enableSubtitle;
 
   // === 처리 상태 ===
   const [isProcessing, setIsProcessing] = useState(false);
@@ -133,13 +198,18 @@ export default function App() {
 
   // === 설정/가이드 모달 ===
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'content' | 'style' | 'image' | 'audio' | 'video' | 'production' | 'api'>('content');
   const [showGuide, setShowGuide] = useState(false);
   const [showStyleImportModal, setShowStyleImportModal] = useState(false);
 
   // === 새 레이아웃 상태 ===
   const [activePanel, setActivePanel] = useState<PanelType>('script');
+  const [showBatchEffectsPanel, setShowBatchEffectsPanel] = useState(true);  // Phase 8: 일괄 효과 패널 토글
 
-  // === 초기화 ===
+  // === 이미지 라이트박스 상태 ===
+  const [lightboxSceneIndex, setLightboxSceneIndex] = useState<number | null>(null);
+
+  // === 초기화 (Context가 설정 로드를 처리함) ===
   useEffect(() => {
     const init = async () => {
       try {
@@ -149,40 +219,8 @@ export default function App() {
           return;
         }
 
-        // electron-store에서 설정 로드
-        const [savedGemini, savedElKey, savedVoice, savedStyle, savedCustomStyles,
-               savedConstraints, savedAdditional, savedSceneCount, savedDuration,
-               savedSubtitles, savedScriptMode, savedAudio, savedSubtitle] = await Promise.all([
-          window.electronAPI.storeGet<string>('geminiApiKey', ''),
-          window.electronAPI.storeGet<string>('elevenLabsApiKey', ''),
-          window.electronAPI.storeGet<string>('elevenLabsVoiceId', 'uyVNoMrnUku1dZyVEXwD'),
-          window.electronAPI.storeGet<string>('style_prompt', DEFAULT_STYLE),
-          window.electronAPI.storeGet<CustomStyle[]>('custom_styles', []),
-          window.electronAPI.storeGet<ImageConstraints>('image_constraints', DEFAULT_CONSTRAINTS),
-          window.electronAPI.storeGet<string>('additional_prompt', ''),
-          window.electronAPI.storeGet<number>('target_scenes', 0),
-          window.electronAPI.storeGet<number>('target_duration', 0),
-          window.electronAPI.storeGet<string>('subtitles_per_scene', '3-8'),
-          window.electronAPI.storeGet<ScriptMode>('script_mode', 'preserve'),
-          window.electronAPI.storeGet<boolean>('enable_audio', true),
-          window.electronAPI.storeGet<boolean>('enable_subtitle', true),
-        ]);
-
-        setGeminiApiKey(savedGemini);
-        setElApiKey(savedElKey);
-        setVoiceId(savedVoice);
-        setStylePrompt(savedStyle);
-        setCustomStyles(savedCustomStyles);
-        setImageConstraints(savedConstraints);
-        setAdditionalPrompt(savedAdditional);
-        setTargetSceneCount(savedSceneCount);
-        setTargetDuration(savedDuration);
-        setSubtitlesPerScene(savedSubtitles);
-        setScriptMode(savedScriptMode);
-        setEnableAudio(savedAudio);
-        setEnableSubtitle(savedSubtitle);
-
-        if (savedGemini && savedElKey) {
+        // API 키 상태 확인 (Context에서 이미 로드됨)
+        if (geminiApiKey && elApiKey) {
           setElStatus('ok');
         }
 
@@ -202,34 +240,8 @@ export default function App() {
     };
 
     init();
-  }, []);
+  }, [geminiApiKey, elApiKey]);
 
-  // === 설정 자동 저장 ===
-  useEffect(() => {
-    if (isLoading || !window.electronAPI) return;
-
-    const save = async () => {
-      await Promise.all([
-        window.electronAPI.storeSet('geminiApiKey', geminiApiKey),
-        window.electronAPI.storeSet('elevenLabsApiKey', elApiKey),
-        window.electronAPI.storeSet('elevenLabsVoiceId', voiceId),
-        window.electronAPI.storeSet('style_prompt', stylePrompt),
-        window.electronAPI.storeSet('custom_styles', customStyles),
-        window.electronAPI.storeSet('image_constraints', imageConstraints),
-        window.electronAPI.storeSet('additional_prompt', additionalPrompt),
-        window.electronAPI.storeSet('target_scenes', targetSceneCount),
-        window.electronAPI.storeSet('target_duration', targetDuration),
-        window.electronAPI.storeSet('subtitles_per_scene', subtitlesPerScene),
-        window.electronAPI.storeSet('script_mode', scriptMode),
-        window.electronAPI.storeSet('enable_audio', enableAudio),
-        window.electronAPI.storeSet('enable_subtitle', enableSubtitle),
-      ]);
-    };
-
-    save();
-  }, [isLoading, geminiApiKey, elApiKey, voiceId, stylePrompt, customStyles,
-      imageConstraints, additionalPrompt, targetSceneCount, targetDuration,
-      subtitlesPerScene, scriptMode, enableAudio, enableSubtitle]);
 
   // === 인코딩 진행률 리스너 ===
   useEffect(() => {
@@ -248,15 +260,60 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // === StyleConfig 생성 ===
-  const styleConfig: StyleConfig = useMemo(() => ({
-    baseStyle: stylePrompt,
-    additionalPrompt,
-    constraints: imageConstraints,
-    globalStyleFromFile: '',
-  }), [stylePrompt, additionalPrompt, imageConstraints]);
+  // === 캐릭터 스타일 'none'일 때 visualPrompt에서 스틱맨 표현 직접 제거 ===
+  useEffect(() => {
+    if (styleSettings.characterStyleId !== 'none') return;
+    if (scenes.length === 0) return;
 
-  // === 통합 프롬프트 빌더 (새로운 설정 시스템 + 레거시 호환) ===
+    // 스틱맨 표현이 있는 씬이 있는지 먼저 확인 (무한루프 방지)
+    const hasStickmanContent = scenes.some(scene => {
+      const lower = scene.visualPrompt.toLowerCase();
+      return lower.includes('stickman') || lower.includes('stick figure') || lower.includes('stick man');
+    });
+
+    if (!hasStickmanContent) return;
+
+    // 스틱맨 관련 표현 패턴
+    const stickmanPatterns = [
+      /\bstick\s*(?:man|men|figure|figures?|person|people|character|characters?)\b/gi,
+      /\bstickman\b/gi,
+      /\bstickmen\b/gi,
+      /\bsimple\s+line\s+(?:art\s+)?(?:character|figure|person)\b/gi,
+      /\bminimalist\s+line\s+(?:character|figure)\b/gi,
+      /\bline\s+drawing\s+(?:character|figure|person)\b/gi,
+      /\bsimplistic\s+(?:character|figure)\b/gi,
+      /,?\s*(?:in\s+)?stickman\s+style/gi,
+      /,?\s*stick\s+figure\s+style/gi,
+      /,?\s*(?:as\s+)?(?:a\s+)?stickman/gi,
+    ];
+
+    const cleanPrompt = (prompt: string): string => {
+      let cleaned = prompt;
+      for (const pattern of stickmanPatterns) {
+        cleaned = cleaned.replace(pattern, '');
+      }
+      cleaned = cleaned.replace(/\s{2,}/g, ' ').trim();
+      cleaned = cleaned.replace(/,\s*,/g, ',').replace(/,\s*$/g, '').replace(/^\s*,/g, '');
+      return cleaned;
+    };
+
+    // 씬 데이터 직접 수정
+    console.log('[App] Cleaning stickman references from visualPrompts...');
+    setScenes(prev => prev.map(scene => {
+      const original = scene.visualPrompt;
+      const cleaned = cleanPrompt(original);
+      if (original !== cleaned) {
+        console.log(`[App] Scene ${scene.id}: Removed stickman content`, {
+          before: original.substring(0, 100),
+          after: cleaned.substring(0, 100)
+        });
+        return { ...scene, visualPrompt: cleaned };
+      }
+      return scene;
+    }));
+  }, [styleSettings.characterStyleId, scenes]);
+
+  // === 통합 프롬프트 빌더 (2-레벨 스타일 시스템) ===
   const buildPromptForScene = useCallback((visualPrompt: string, context?: {
     storyContext?: string;
     mainCharacters?: string[];
@@ -265,79 +322,36 @@ export default function App() {
     console.group('🔍 buildPromptForScene 호출');
     debugImageGenerationState(imageGeneration);
 
-    // 새로운 설정이 활성화된 경우 (프롬프트 모듈이 있거나 활성화된 참조 이미지가 있는 경우)
-    // 참조 이미지는 enabled !== false인 것만 체크 (샘플 이미지는 기본 비활성화)
-    const hasNewSettings = imageGeneration.promptModules.some(m => m.enabled) ||
-      imageGeneration.referenceImages.characters.some(c => c.enabled !== false) ||
-      imageGeneration.referenceImages.backgrounds.some(b => b.enabled !== false) ||
-      imageGeneration.referenceImages.styles.some(s => s.enabled !== false) ||
-      imageGeneration.referenceImages.objects.some(o => o.enabled !== false);
-
-    logDebug('App', 'Image generation settings check', { hasNewSettings });
-
-    let result;
-    if (hasNewSettings) {
-      // 새로운 설정 시스템 사용 (레거시 styleConfig를 새 설정에 머지)
-      const mergedSettings = {
-        ...imageGeneration,
-        style: {
-          ...imageGeneration.style,
-          // 레거시 스타일이 있고 새 스타일이 없는 경우 레거시 사용
-          baseStyle: imageGeneration.style.baseStyle || stylePrompt,
-        },
-        // 레거시 추가 프롬프트 머지
-        additionalPrompt: imageGeneration.additionalPrompt || additionalPrompt,
-        // 레거시 제약조건 머지
-        constraints: {
-          ...imageGeneration.constraints,
-          singleCut: imageGeneration.constraints.singleCut || imageConstraints.singleCut,
-          noText: imageGeneration.constraints.noText || imageConstraints.noText,
-          cinematicBg: imageGeneration.constraints.cinematicBg || imageConstraints.cinematicBg,
-          koreanCharacters: imageGeneration.constraints.koreanCharacters || imageConstraints.koreanCharacters,
-          nightMood: imageGeneration.constraints.nightMood || imageConstraints.nightMood,
-          vibrantColors: imageGeneration.constraints.vibrantColors || imageConstraints.vibrantColors,
-        }
-      };
-      result = buildImagePromptWithSettings(visualPrompt, mergedSettings, context);
-    } else {
-      // 레거시 모드: 기존 buildImagePrompt 사용
-      result = {
-        prompt: buildImagePrompt(visualPrompt, styleConfig),
-        images: [] as string[]
-      };
-    }
+    // 새로운 설정 시스템 사용 (2-레벨 스타일 + 참조 이미지)
+    const mergedSettings = {
+      ...imageGeneration,
+      style: {
+        ...imageGeneration.style,
+        // 2-레벨 스타일에서 빌드된 stylePrompt 사용
+        baseStyle: imageGeneration.style.baseStyle || stylePrompt,
+      },
+      // 추가 프롬프트 머지
+      additionalPrompt: imageGeneration.additionalPrompt || additionalPrompt,
+      // 제약조건 머지
+      constraints: {
+        ...imageGeneration.constraints,
+        singleCut: imageGeneration.constraints.singleCut || imageConstraints.singleCut,
+        noText: imageGeneration.constraints.noText || imageConstraints.noText,
+        cinematicBg: imageGeneration.constraints.cinematicBg || imageConstraints.cinematicBg,
+        koreanCharacters: imageGeneration.constraints.koreanCharacters || imageConstraints.koreanCharacters,
+        nightMood: imageGeneration.constraints.nightMood || imageConstraints.nightMood,
+        vibrantColors: imageGeneration.constraints.vibrantColors || imageConstraints.vibrantColors,
+      }
+    };
+    const result = buildImagePromptWithSettings(visualPrompt, mergedSettings, context);
 
     // 🔍 디버그: 결과 출력
     debugBuildPromptResult(result);
     console.groupEnd();
 
     return result;
-  }, [imageGeneration, stylePrompt, additionalPrompt, imageConstraints, styleConfig]);
+  }, [imageGeneration, stylePrompt, additionalPrompt, imageConstraints]);
 
-  // === 커스텀 스타일 추가 ===
-  const addCustomStyle = () => {
-    if (!newStyleName.trim() || !newStylePrompt.trim()) return;
-
-    const newStyle: CustomStyle = {
-      name: `✨ ${newStyleName.trim()}`,
-      prompt: newStylePrompt.trim()
-    };
-
-    setCustomStyles(prev => [...prev, newStyle]);
-    setStylePrompt(newStyle.prompt);
-    setNewStyleName('');
-    setNewStylePrompt('');
-    setIsAddingStyle(false);
-  };
-
-  // === 커스텀 스타일 삭제 ===
-  const deleteCustomStyle = (index: number) => {
-    const styleToDelete = customStyles[index];
-    if (stylePrompt === styleToDelete.prompt) {
-      setStylePrompt(DEFAULT_STYLE);
-    }
-    setCustomStyles(prev => prev.filter((_, i) => i !== index));
-  };
 
   // === 제약조건 토글 ===
   const toggleConstraint = (key: keyof ImageConstraints) => {
@@ -423,8 +437,21 @@ export default function App() {
     ));
 
     try {
-      // 새로운 통합 프롬프트 빌더 사용
+      // 통합 프롬프트 빌더 사용
       const { prompt: fullPrompt, images: referenceImages } = buildPromptForScene(scene.visualPrompt);
+
+      // 🔍 디버그: 스타일 프롬프트에 stickman이 포함되어 있는지 확인
+      console.log('[generateSceneImage] stylePrompt check:', {
+        characterStyleId: styleSettings.characterStyleId,
+        containsStickman: stylePrompt.toLowerCase().includes('stickman'),
+        stylePromptPreview: stylePrompt.substring(0, 300)
+      });
+
+      // 🔍 디버그: 최종 프롬프트에 stickman이 있는지 확인
+      console.log('[generateSceneImage] fullPrompt check:', {
+        containsStickman: fullPrompt.toLowerCase().includes('stickman'),
+        fullPromptPreview: fullPrompt.substring(0, 500)
+      });
 
       // 🔍 디버그: API 호출 파라미터
       const apiOptions = {
@@ -579,6 +606,128 @@ export default function App() {
     }
   };
 
+  // === 전체 이미지 재생성 (기존 이미지도 모두 다시 생성) ===
+  const regenerateAllImages = async () => {
+    // 선택된 모든 씬 (이미지 유무와 관계없이)
+    const targetScenes = scenes.filter(s => s.selected);
+
+    if (targetScenes.length === 0) return;
+
+    // 확인 다이얼로그
+    const hasExistingImages = targetScenes.some(s => s.imageUrl);
+    if (hasExistingImages) {
+      const confirm = window.confirm(
+        `선택된 ${targetScenes.length}개 씬의 이미지를 모두 재생성합니다.\n` +
+        `기존 이미지는 덮어씌워집니다.\n\n계속하시겠습니까?`
+      );
+      if (!confirm) return;
+    }
+
+    setIsProcessing(true);
+    cancelRef.current = false;
+
+    const totalBatches = Math.ceil(targetScenes.length / CONCURRENT_IMAGES);
+    let completed = 0;
+    let failed = 0;
+
+    setProductionProgress({
+      current: 0,
+      total: targetScenes.length,
+      stage: `이미지 재생성 중... (배치 1/${totalBatches}, ${CONCURRENT_IMAGES}개 동시)`
+    });
+
+    // Chunk 단위 병렬 처리
+    for (let i = 0; i < targetScenes.length; i += CONCURRENT_IMAGES) {
+      if (cancelRef.current) break;
+
+      const chunk = targetScenes.slice(i, i + CONCURRENT_IMAGES);
+      const batchNum = Math.floor(i / CONCURRENT_IMAGES) + 1;
+
+      setProductionProgress({
+        current: completed + failed,
+        total: targetScenes.length,
+        stage: `이미지 재생성 중... (배치 ${batchNum}/${totalBatches}, ${chunk.length}개 동시)`
+      });
+
+      // 청크 내 모든 씬 상태를 generating으로 변경
+      setScenes(prev => prev.map(s =>
+        chunk.find(c => c.id === s.id) ? { ...s, status: 'generating' } : s
+      ));
+
+      // 청크 내 병렬 처리
+      const results = await Promise.allSettled(
+        chunk.map(async (scene) => {
+          const { prompt: fullPrompt, images: referenceImages } = buildPromptForScene(scene.visualPrompt);
+          const result = await window.electronAPI.generateImage(fullPrompt, {
+            style: stylePrompt,
+            referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
+            aspectRatio: contentType.aspectRatio !== 'custom' ? contentType.aspectRatio : '16:9'
+          });
+          return { sceneId: scene.id, result };
+        })
+      );
+
+      if (cancelRef.current) {
+        setScenes(prev => prev.map(s =>
+          chunk.find(c => c.id === s.id) && s.status === 'generating'
+            ? { ...s, status: s.imageUrl ? 'completed' : 'pending' } : s
+        ));
+        break;
+      }
+
+      // 결과 처리
+      results.forEach((settledResult, idx) => {
+        const sceneId = chunk[idx].id;
+        const originalScene = chunk[idx];
+
+        if (settledResult.status === 'fulfilled') {
+          const { result } = settledResult.value;
+          if (result.success && result.imageData) {
+            setScenes(prev => prev.map(s =>
+              s.id === sceneId ? { ...s, status: 'completed', imageUrl: result.imageData } : s
+            ));
+            completed++;
+          } else {
+            logError('App', 'Image regeneration failed', { sceneId, error: result.error });
+            setScenes(prev => prev.map(s =>
+              s.id === sceneId ? { ...s, status: originalScene.imageUrl ? 'completed' : 'error' } : s
+            ));
+            failed++;
+          }
+        } else {
+          logError('App', 'Image regeneration error', {
+            sceneId,
+            error: settledResult.reason instanceof Error ? settledResult.reason.message : String(settledResult.reason)
+          });
+          setScenes(prev => prev.map(s =>
+            s.id === sceneId ? { ...s, status: originalScene.imageUrl ? 'completed' : 'error' } : s
+          ));
+          failed++;
+        }
+      });
+    }
+
+    setIsProcessing(false);
+    const wasCancelled = cancelRef.current;
+    cancelRef.current = false;
+
+    if (wasCancelled) {
+      setProductionProgress({
+        current: completed + failed,
+        total: targetScenes.length,
+        stage: `취소됨 (완료: ${completed}, 남은 작업: ${targetScenes.length - completed - failed})`
+      });
+    } else {
+      setProductionProgress({
+        current: targetScenes.length,
+        total: targetScenes.length,
+        stage: failed > 0
+          ? `재생성 완료 (성공: ${completed}, 실패: ${failed})`
+          : `이미지 재생성 완료 (${completed}개)`
+      });
+    }
+  };
+
   // === 작업 취소 ===
   const cancelProcessing = useCallback(() => {
     cancelRef.current = true;
@@ -600,6 +749,20 @@ export default function App() {
       .reduce((count, scene) => {
         return count + scene.subtitles.filter(sub => !sub.audioUrl).length;
       }, 0);
+  }, [scenes]);
+
+  // === 이미 TTS가 생성된 자막 수 계산 (재생성 버튼 표시용) ===
+  const existingTTSCount = useMemo(() => {
+    return scenes
+      .filter(s => s.selected && s.imageUrl)
+      .reduce((count, scene) => {
+        return count + scene.subtitles.filter(sub => !!sub.audioUrl).length;
+      }, 0);
+  }, [scenes]);
+
+  // === 이미 이미지가 생성된 씬 수 계산 (재생성 버튼 표시용) ===
+  const existingImageCount = useMemo(() => {
+    return scenes.filter(s => s.selected && s.imageUrl).length;
   }, [scenes]);
 
   // === ArrayBuffer를 Base64 Data URL로 변환 ===
@@ -733,6 +896,32 @@ export default function App() {
     }
   };
 
+  // === 전체 TTS 재생성 (기존 TTS 삭제 후 재생성) ===
+  const regenerateAllTTS = async () => {
+    if (!elApiKey || !voiceId) return;
+
+    // 1. 선택된 씬들의 모든 TTS audioUrl 초기화
+    setScenes(prev => prev.map(scene => {
+      if (scene.selected && scene.imageUrl) {
+        return {
+          ...scene,
+          subtitles: scene.subtitles.map(sub => ({
+            ...sub,
+            audioUrl: undefined,
+            duration: sub.duration || 3  // 기본 duration 유지
+          }))
+        };
+      }
+      return scene;
+    }));
+
+    // 2. 약간의 딜레이 후 generateAllTTS 호출 (상태 업데이트 반영 대기)
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    // 3. 새로 TTS 생성
+    await generateAllTTS();
+  };
+
   // === 워크플로우 스텝 ===
   const workflowSteps: WorkflowStep[] = useMemo(() => {
     const hasScript = script.trim().length > 0;
@@ -814,12 +1003,14 @@ export default function App() {
       // 선택된 씬 중 이미지가 있는 것만 필터링
       const selectedScenes = scenes.filter(s => s.selected && s.imageUrl);
 
-      // 씬 데이터 준비 (motionType, transitionType 포함)
+      // 씬 데이터 준비 (motionType, transitionType, 강도/주파수 포함)
       const sceneData = selectedScenes.map(scene => ({
         id: scene.id,
         imageData: scene.imageUrl!,
         motionType: scene.motionType || 'zoomIn',
         transitionType: scene.transitionType || 'fade',
+        motionIntensity: scene.motionIntensity,  // 사용자 정의 강도
+        motionFrequency: scene.motionFrequency,  // 사용자 정의 주파수
         subtitles: scene.subtitles.map(sub => ({
           text: sub.text,
           audioData: sub.audioUrl,
@@ -847,7 +1038,7 @@ export default function App() {
         stage: 'MoviePy 인코딩 중...'
       });
 
-      // MoviePy용 데이터 변환 (각 자막에 오디오 포함)
+      // MoviePy용 데이터 변환 (각 자막에 오디오 포함, 강도/주파수 전달)
       const moviePyScenes = sceneData.map(scene => {
         // 빈 자막 필터링 먼저 수행
         const validSubtitles = scene.subtitles
@@ -862,6 +1053,8 @@ export default function App() {
           id: scene.id,
           imageData: scene.imageData,
           motionType: scene.motionType,
+          motionIntensity: scene.motionIntensity,  // 사용자 정의 강도
+          motionFrequency: scene.motionFrequency,  // 사용자 정의 주파수
           // 필터링된 자막으로 duration 계산 (빈 자막 제외)
           duration: validSubtitles.reduce((sum, sub) => sum + sub.duration, 0) || 5,
           subtitles: validSubtitles
@@ -916,6 +1109,64 @@ export default function App() {
     setScenes(prev => prev.map(s =>
       s.id === sceneId ? { ...s, ...updates } : s
     ));
+  };
+
+  // === 전체 씬 선택 ===
+  const selectAllScenes = () => {
+    setScenes(prev => prev.map(scene => ({ ...scene, selected: true })));
+  };
+
+  // === 전체 선택 해제 ===
+  const deselectAllScenes = () => {
+    setScenes(prev => prev.map(scene => ({ ...scene, selected: false })));
+  };
+
+  // === 선택된 씬 개수 ===
+  const selectedSceneCount = useMemo(() =>
+    scenes.filter(s => s.selected).length,
+    [scenes]
+  );
+
+  // === 선택된 씬에 모션 적용 (속도/강도 포함) ===
+  const applyMotionToSelectedScenes = (
+    motionType: MotionType,
+    applyTo: 'selected' | 'all' = 'selected',
+    intensity?: number,
+    frequency?: number
+  ) => {
+    setScenes(prev => prev.map(scene => {
+      const shouldApply = applyTo === 'all' || scene.selected;
+      if (!shouldApply) return scene;
+      return {
+        ...scene,
+        motionType,
+        ...(intensity !== undefined && { motionIntensity: intensity }),
+        ...(frequency !== undefined && { motionFrequency: frequency })
+      };
+    }));
+  };
+
+  // === 선택된 씬에 전환 적용 ===
+  const applyTransitionToSelectedScenes = (transitionType: TransitionType, applyTo: 'selected' | 'all' = 'selected') => {
+    setScenes(prev => prev.map(scene => {
+      const shouldApply = applyTo === 'all' || scene.selected;
+      return shouldApply ? { ...scene, transitionType } : scene;
+    }));
+  };
+
+  // === 효과 프리셋 적용 (속도/강도 포함) ===
+  const applyEffectPreset = (preset: EffectPreset, applyTo: 'selected' | 'all') => {
+    setScenes(prev => prev.map(scene => {
+      const shouldApply = applyTo === 'all' || scene.selected;
+      if (!shouldApply) return scene;
+      return {
+        ...scene,
+        motionType: preset.motionType,
+        transitionType: preset.transitionType,
+        ...(preset.motionIntensity !== undefined && { motionIntensity: preset.motionIntensity }),
+        ...(preset.motionFrequency !== undefined && { motionFrequency: preset.motionFrequency })
+      };
+    }));
   };
 
   // === 자막 업데이트 ===
@@ -1165,7 +1416,7 @@ export default function App() {
       setProjectName(project.name);
       setScript(project.script || ''); // 원본 대본 복원
       setScenes(project.scenes || []);
-      setStylePrompt(project.settings.style);
+      // 스타일은 SettingsContext에서 관리됨 (프로젝트별 스타일 저장은 향후 구현)
       // voiceId 유효성 검사 - 15자 이상 영숫자가 아니면 기본값 사용
       const isValidVoiceId = /^[a-zA-Z0-9]{15,}$/.test(project.settings.voice);
       setVoiceId(isValidVoiceId ? project.settings.voice : 'uyVNoMrnUku1dZyVEXwD');
@@ -1345,7 +1596,15 @@ export default function App() {
         {/* === Navigation Rail === */}
         <NavigationRail
           activePanel={activePanel}
-          onPanelChange={setActivePanel}
+          onPanelChange={(panel) => {
+            if (panel === 'settings') {
+              // settings는 모달로 열기
+              setSettingsInitialTab('production');
+              setShowSettings(true);
+            } else {
+              setActivePanel(panel);
+            }
+          }}
           apiStatus={{
             gemini: !!geminiApiKey,
             elevenlabs: elStatus === 'ok'
@@ -1369,15 +1628,7 @@ export default function App() {
 
         {activePanel === 'style' && (
           <StylePanel
-            stylePrompt={stylePrompt}
-            onStyleChange={setStylePrompt}
-            customStyles={customStyles}
-            onAddCustomStyle={(style) => setCustomStyles(prev => [...prev, style])}
-            onDeleteCustomStyle={deleteCustomStyle}
-            imageConstraints={imageConstraints}
-            onConstraintToggle={toggleConstraint}
             onClose={() => setActivePanel(null)}
-            onOpenJsonImport={() => setShowStyleImportModal(true)}
           />
         )}
 
@@ -1387,25 +1638,7 @@ export default function App() {
           />
         )}
 
-        {activePanel === 'settings' && (
-          <SettingsPanel2
-            targetSceneCount={targetSceneCount}
-            onTargetSceneCountChange={setTargetSceneCount}
-            targetDuration={targetDuration}
-            onTargetDurationChange={setTargetDuration}
-            subtitlesPerScene={subtitlesPerScene}
-            onSubtitlesPerSceneChange={setSubtitlesPerScene}
-            geminiApiKey={geminiApiKey}
-            onGeminiApiKeyChange={setGeminiApiKey}
-            elApiKey={elApiKey}
-            onElApiKeyChange={setElApiKey}
-            voiceId={voiceId}
-            onVoiceIdChange={setVoiceId}
-            elStatus={elStatus}
-            onCheckConnection={handleCheckConnection}
-            onClose={() => setActivePanel(null)}
-          />
-        )}
+        {/* settings panel은 NavigationRail에서 모달로 열림 */}
 
         {/* === 메인 패널 (Workflow + Content + Action) === */}
         <div className={`main-panel-v2 ${selectedScene ? 'with-editor' : ''}`}>
@@ -1430,6 +1663,19 @@ export default function App() {
             </div>
           ) : (
             <>
+              {/* 일괄 효과 설정 패널 (토글 가능) */}
+              {showBatchEffectsPanel && (
+                <BatchEffectsPanel
+                  totalScenes={scenes.length}
+                  selectedCount={selectedSceneCount}
+                  onSelectAll={selectAllScenes}
+                  onDeselectAll={deselectAllScenes}
+                  onApplyMotion={applyMotionToSelectedScenes}
+                  onApplyTransition={applyTransitionToSelectedScenes}
+                  onApplyPreset={applyEffectPreset}
+                />
+              )}
+
               {/* 씬 카드 그리드 */}
               <div className="scene-grid">
                 {scenes.map((scene, index) => (
@@ -1452,7 +1698,13 @@ export default function App() {
                     {/* 이미지 영역 */}
                     <div className="scene-image">
                       {scene.imageUrl ? (
-                        <img src={scene.imageUrl} alt={`Scene ${index + 1}`} />
+                        <img
+                          src={scene.imageUrl}
+                          alt={`Scene ${index + 1}`}
+                          onClick={(e) => { e.stopPropagation(); setLightboxSceneIndex(index); }}
+                          title="클릭하여 확대 보기"
+                          style={{ cursor: 'zoom-in' }}
+                        />
                       ) : scene.status === 'generating' ? (
                         <div className="generating">
                           <Loader2 className="spin" size={24} />
@@ -1470,6 +1722,16 @@ export default function App() {
                           <span>이미지 생성</span>
                         </button>
                       )}
+                    </div>
+
+                    {/* 효과 배지 */}
+                    <div className="scene-effect-badges">
+                      <span className="effect-badge motion" title={`모션: ${MOTION_OPTIONS.find(o => o.value === scene.motionType)?.label || scene.motionType}`}>
+                        {MOTION_OPTIONS.find(o => o.value === scene.motionType)?.icon || '🎬'}
+                      </span>
+                      <span className="effect-badge transition" title={`전환: ${TRANSITION_OPTIONS.find(o => o.value === scene.transitionType)?.label || scene.transitionType || '컷'}`}>
+                        {TRANSITION_OPTIONS.find(o => o.value === scene.transitionType)?.icon || '✂️'}
+                      </span>
                     </div>
 
                     {/* 간단한 상태 표시 (자막 상세는 클릭 시 SceneEditor에서) */}
@@ -1514,13 +1776,20 @@ export default function App() {
             canExportVideo={canExportVideo && !isProcessing}
             pendingImageCount={pendingImageCount}
             pendingTTSCount={pendingTTSCount}
+            existingImageCount={existingImageCount}
+            existingTTSCount={existingTTSCount}
             onStartProduction={startProduction}
             onGenerateImages={generateAllImages}
+            onRegenerateAllImages={regenerateAllImages}
             onGenerateTTS={generateAllTTS}
+            onRegenerateAllTTS={regenerateAllTTS}
             onExportVideo={exportVideo}
             onCancel={cancelProcessing}
             enableAudio={enableAudio}
             hasScenes={scenes.length > 0}
+            showBatchEffects={showBatchEffectsPanel}
+            onToggleBatchEffects={() => setShowBatchEffectsPanel(prev => !prev)}
+            selectedSceneCount={selectedSceneCount}
           />
         </div>
 
@@ -1537,6 +1806,7 @@ export default function App() {
             onDeleteScene={deleteScene}
             onPlayAudio={playAudio}
             isProcessing={isProcessing}
+            onOpenLightbox={() => setLightboxSceneIndex(selectedSceneIndex)}
           />
         )}
       </main>
@@ -1545,6 +1815,7 @@ export default function App() {
       <SettingsPanel
         isOpen={showSettings}
         onClose={() => setShowSettings(false)}
+        initialTab={settingsInitialTab}
       />
 
       {/* === 가이드 모달 === */}
@@ -1554,9 +1825,37 @@ export default function App() {
       <StyleImportModal
         isOpen={showStyleImportModal}
         onClose={() => setShowStyleImportModal(false)}
-        onApply={(newStylePrompt) => setStylePrompt(newStylePrompt)}
+        onApply={(importedPrompt) => setAdditionalPrompt(importedPrompt)}
         currentStylePrompt={stylePrompt}
       />
+
+      {/* === 이미지 라이트박스 === */}
+      {lightboxSceneIndex !== null && scenes[lightboxSceneIndex]?.imageUrl && (
+        <ImageLightbox
+          imageUrl={scenes[lightboxSceneIndex].imageUrl!}
+          sceneIndex={lightboxSceneIndex}
+          totalScenes={scenes.length}
+          onClose={() => setLightboxSceneIndex(null)}
+          onPrevious={() => {
+            // 이전 이미지가 있는 씬 찾기
+            for (let i = lightboxSceneIndex - 1; i >= 0; i--) {
+              if (scenes[i].imageUrl) {
+                setLightboxSceneIndex(i);
+                return;
+              }
+            }
+          }}
+          onNext={() => {
+            // 다음 이미지가 있는 씬 찾기
+            for (let i = lightboxSceneIndex + 1; i < scenes.length; i++) {
+              if (scenes[i].imageUrl) {
+                setLightboxSceneIndex(i);
+                return;
+              }
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

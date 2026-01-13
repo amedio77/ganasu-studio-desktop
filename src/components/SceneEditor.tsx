@@ -9,7 +9,7 @@ import {
   X, Loader2, ImageIcon, Edit3, MessageSquare, Volume2,
   RefreshCw, Trash2, ChevronDown, ChevronUp, Move, Play
 } from 'lucide-react';
-import { Scene, Subtitle, MotionType, TransitionType, MOTION_OPTIONS, TRANSITION_OPTIONS } from '../types';
+import { Scene, Subtitle, MotionType, TransitionType, MOTION_OPTIONS, TRANSITION_OPTIONS, MOTION_DEFAULTS } from '../types';
 
 export interface SceneEditorProps {
   scene: Scene;
@@ -22,6 +22,7 @@ export interface SceneEditorProps {
   onDeleteScene: (sceneId: string) => void;
   onPlayAudio: (audioUrl: string) => void;
   isProcessing: boolean;
+  onOpenLightbox?: () => void;
 }
 
 export const SceneEditor: React.FC<SceneEditorProps> = ({
@@ -34,7 +35,8 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
   onRegenerateTTS,
   onDeleteScene,
   onPlayAudio,
-  isProcessing
+  isProcessing,
+  onOpenLightbox
 }) => {
   const [isEditingPrompt, setIsEditingPrompt] = useState(false);
   const [editedPrompt, setEditedPrompt] = useState(scene.visualPrompt);
@@ -99,7 +101,13 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
           </div>
           <div className="editor-image-preview">
             {scene.imageUrl ? (
-              <img src={scene.imageUrl} alt={`Scene ${sceneIndex + 1}`} />
+              <img
+                src={scene.imageUrl}
+                alt={`Scene ${sceneIndex + 1}`}
+                onClick={onOpenLightbox}
+                title="클릭하여 확대 보기"
+                style={{ cursor: onOpenLightbox ? 'zoom-in' : 'default' }}
+              />
             ) : scene.status === 'generating' ? (
               <div className="editor-image-placeholder generating">
                 <Loader2 className="spin" size={32} />
@@ -231,7 +239,16 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
               <label>모션</label>
               <select
                 value={scene.motionType}
-                onChange={(e) => onUpdateScene(scene.id, { motionType: e.target.value as MotionType })}
+                onChange={(e) => {
+                  const newMotion = e.target.value as MotionType;
+                  const defaults = MOTION_DEFAULTS[newMotion];
+                  // 모션 변경 시 해당 모션의 기본값으로 초기화
+                  onUpdateScene(scene.id, {
+                    motionType: newMotion,
+                    motionIntensity: defaults.intensity,
+                    motionFrequency: defaults.frequency
+                  });
+                }}
               >
                 {MOTION_OPTIONS.map(opt => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -250,6 +267,74 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
               </select>
             </div>
           </div>
+
+          {/* 모션 강도/주파수 조절 */}
+          {(() => {
+            const motionDefaults = MOTION_DEFAULTS[scene.motionType];
+            const showControls = motionDefaults.hasIntensity || motionDefaults.hasFrequency;
+
+            if (!showControls) return null;
+
+            return (
+              <div className="editor-motion-params">
+                {motionDefaults.hasIntensity && (
+                  <div className="motion-param-group">
+                    <div className="motion-param-header">
+                      <label>강도</label>
+                      <span className="motion-param-value">
+                        {(scene.motionIntensity ?? motionDefaults.intensity).toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={motionDefaults.intensityRange.min}
+                      max={motionDefaults.intensityRange.max}
+                      step={motionDefaults.intensityRange.step}
+                      value={scene.motionIntensity ?? motionDefaults.intensity}
+                      onChange={(e) => onUpdateScene(scene.id, { motionIntensity: parseFloat(e.target.value) })}
+                      className="motion-slider"
+                    />
+                    <div className="motion-param-labels">
+                      <span>약함</span>
+                      <span>강함</span>
+                    </div>
+                  </div>
+                )}
+                {motionDefaults.hasFrequency && (
+                  <div className="motion-param-group">
+                    <div className="motion-param-header">
+                      <label>속도</label>
+                      <span className="motion-param-value">
+                        {(scene.motionFrequency ?? motionDefaults.frequency).toFixed(1)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={motionDefaults.frequencyRange.min}
+                      max={motionDefaults.frequencyRange.max}
+                      step={motionDefaults.frequencyRange.step}
+                      value={scene.motionFrequency ?? motionDefaults.frequency}
+                      onChange={(e) => onUpdateScene(scene.id, { motionFrequency: parseFloat(e.target.value) })}
+                      className="motion-slider"
+                    />
+                    <div className="motion-param-labels">
+                      <span>느림</span>
+                      <span>빠름</span>
+                    </div>
+                  </div>
+                )}
+                <button
+                  className="btn btn-sm btn-ghost reset-motion-btn"
+                  onClick={() => onUpdateScene(scene.id, {
+                    motionIntensity: motionDefaults.intensity,
+                    motionFrequency: motionDefaults.frequency
+                  })}
+                >
+                  <RefreshCw size={12} /> 기본값
+                </button>
+              </div>
+            );
+          })()}
         </div>
 
         {/* 씬 삭제 */}

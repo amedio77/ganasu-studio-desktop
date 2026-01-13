@@ -14,23 +14,31 @@ import { useTranslation } from 'react-i18next';
 import {
   Settings, X,
   Monitor, Image, Volume2, Film,
-  User, Save, RotateCcw, Key
+  User, Save, RotateCcw, Key,
+  Palette, Clapperboard, Plus, Trash2
 } from 'lucide-react';
 import {
   useSettings,
   useSettingsProfiles,
   useAudioSettings,
-  useVideoOutputSettings
+  useVideoOutputSettings,
+  useProductionSettings,
+  useStyleSettings
 } from '../../contexts/SettingsContext';
+import {
+  GLOBAL_STYLE_PRESETS,
+  CHARACTER_STYLE_PRESETS
+} from '../../types/settings';
 import type {
   GpuAcceleration
 } from '../../types/settings';
 import ContentTypeSelector from './ContentTypeSelector';
 import ImageSettingsPanel from './ImageSettingsPanel';
 import { ProfileManager } from './ProfileManager';
+import { StyleManager } from './StyleManager';
 
 // 설정 탭 정의
-type SettingsTab = 'content' | 'image' | 'audio' | 'video' | 'api';
+type SettingsTab = 'content' | 'style' | 'image' | 'audio' | 'video' | 'production' | 'api';
 
 interface SettingsPanelProps {
   isOpen: boolean;
@@ -69,9 +77,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   // 탭 설정
   const tabs: { id: SettingsTab; icon: React.ReactNode; label: string }[] = [
     { id: 'content', icon: <Monitor size={18} />, label: t('settings.tabs.content', '콘텐츠') },
+    { id: 'style', icon: <Palette size={18} />, label: t('settings.tabs.style', '스타일') },
     { id: 'image', icon: <Image size={18} />, label: t('settings.tabs.image', '이미지') },
     { id: 'audio', icon: <Volume2 size={18} />, label: t('settings.tabs.audio', '오디오') },
     { id: 'video', icon: <Film size={18} />, label: t('settings.tabs.video', '비디오') },
+    { id: 'production', icon: <Clapperboard size={18} />, label: t('settings.tabs.production', '제작') },
     { id: 'api', icon: <Key size={18} />, label: t('settings.tabs.api', 'API 키') }
   ];
 
@@ -129,6 +139,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <ContentTypeSelector />
             )}
 
+            {activeTab === 'style' && (
+              <StyleManagementTab />
+            )}
+
             {activeTab === 'image' && (
               <ImageSettingsPanel expanded={true} />
             )}
@@ -139,6 +153,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             {activeTab === 'video' && (
               <VideoSettingsTab />
+            )}
+
+            {activeTab === 'production' && (
+              <ProductionSettingsTab />
             )}
 
             {activeTab === 'api' && (
@@ -184,41 +202,113 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 };
 
 /**
- * 오디오 설정 탭 (간소화됨 - TTS 음성 설정만)
+ * ElevenLabs 음성 타입
+ */
+interface ElevenLabsVoice {
+  voice_id: string;
+  name: string;
+  category?: string;
+}
+
+/**
+ * 오디오 설정 탭 (TTS 모델 + 음성 선택)
  */
 const AudioSettingsTab: React.FC = () => {
   const { t } = useTranslation();
   const { audio: audioSettings, updateAudio } = useAudioSettings();
+  const { settings } = useSettings();
+  const [voices, setVoices] = useState<ElevenLabsVoice[]>([]);
+  const [loadingVoices, setLoadingVoices] = useState(false);
+
+  // ElevenLabs 음성 목록 불러오기
+  const loadVoices = async () => {
+    setLoadingVoices(true);
+    try {
+      const result = await window.electronAPI?.getVoices?.();
+      if (result?.success && result.voices) {
+        setVoices(result.voices);
+      }
+    } catch (error) {
+      console.error('Failed to load voices:', error);
+    }
+    setLoadingVoices(false);
+  };
+
+  // API 키가 있으면 음성 목록 자동 로드
+  useEffect(() => {
+    if (settings.api?.elevenLabsApiKey) {
+      loadVoices();
+    }
+  }, [settings.api?.elevenLabsApiKey]);
+
+  const hasApiKey = !!settings.api?.elevenLabsApiKey;
 
   return (
     <div className="settings-tab-content">
       <div className="settings-section">
         <h3>{t('settings.audio.tts', 'TTS 설정')}</h3>
 
+        {/* 모델 선택 */}
         <div className="form-group">
-          <label>{t('settings.audio.voiceId', '음성 ID')}</label>
-          <input
-            type="text"
-            value={audioSettings.tts.voiceId}
-            onChange={(e) => updateAudio({ tts: { voiceId: e.target.value } })}
-            placeholder="음성 ID..."
-          />
-          <span className="form-hint">
-            {t('settings.audio.voiceIdHint', 'ElevenLabs 대시보드에서 음성 ID를 확인하세요')}
-          </span>
-        </div>
-
-        <div className="form-group">
-          <label>{t('settings.audio.modelId', '모델 ID')}</label>
+          <label>{t('settings.audio.modelId', '모델')}</label>
           <select
             value={audioSettings.tts.modelId}
             onChange={(e) => updateAudio({ tts: { modelId: e.target.value } })}
           >
-            <option value="eleven_multilingual_v2">Multilingual v2 (권장)</option>
-            <option value="eleven_turbo_v2_5">Turbo v2.5 (빠름)</option>
-            <option value="eleven_turbo_v2">Turbo v2</option>
-            <option value="eleven_monolingual_v1">Monolingual v1</option>
+            <option value="eleven_v3">Eleven v3 (한국어 지원, 최신)</option>
+            <option value="eleven_multilingual_v2">Multilingual v2 (한국어 지원, 권장)</option>
+            <option value="eleven_flash_v2_5">Flash v2.5 (영어만, 초고속)</option>
+            <option value="eleven_turbo_v2_5">Turbo v2.5 (영어만, 빠름)</option>
           </select>
+        </div>
+
+        {/* 음성 선택 */}
+        <div className="form-group">
+          <label>
+            {t('settings.audio.voice', '음성')}
+            {loadingVoices && <span style={{ marginLeft: 8, opacity: 0.7 }}>(로딩중...)</span>}
+          </label>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <select
+              value={audioSettings.tts.voiceId}
+              onChange={(e) => updateAudio({ tts: { voiceId: e.target.value } })}
+              disabled={loadingVoices}
+              style={{ flex: 1 }}
+            >
+              <option value="">음성을 선택하세요</option>
+              {voices.length > 0 ? (
+                voices.map((voice) => (
+                  <option key={voice.voice_id} value={voice.voice_id}>
+                    {voice.name} {voice.category ? `(${voice.category})` : ''}
+                  </option>
+                ))
+              ) : (
+                <>
+                  <option value="pNInz6obpgDQGcFmaJgB">Adam (남성, 딥)</option>
+                  <option value="EXAVITQu4vr4xnSDxMaL">Bella (여성, 부드러운)</option>
+                  <option value="ErXwobaYiN019PkySvjV">Antoni (남성, 친근한)</option>
+                  <option value="MF3mGyEYCl7XYWbV9V6O">Elli (여성, 젊은)</option>
+                  <option value="TxGEqnHWrfWFTfGW9XjX">Josh (남성, 젊은)</option>
+                  <option value="yoZ06aMxZJJ28mfd3POQ">Sam (남성, 내레이션)</option>
+                </>
+              )}
+            </select>
+            {hasApiKey && (
+              <button
+                onClick={loadVoices}
+                disabled={loadingVoices}
+                className="btn btn-ghost"
+                style={{ whiteSpace: 'nowrap' }}
+              >
+                {loadingVoices ? '...' : '새로고침'}
+              </button>
+            )}
+          </div>
+          {!hasApiKey && (
+            <span className="form-hint" style={{ color: '#f59e0b' }}>
+              API 키 탭에서 ElevenLabs API 키를 먼저 설정하세요
+            </span>
+          )}
         </div>
       </div>
     </div>
@@ -341,186 +431,317 @@ const ApiSettingsTab: React.FC = () => {
   const [showElevenLabsKey, setShowElevenLabsKey] = useState(false);
   const [testingGemini, setTestingGemini] = useState(false);
   const [testingElevenLabs, setTestingElevenLabs] = useState(false);
-  const [testResult, setTestResult] = useState<{ type: 'success' | 'error', message: string } | null>(null);
+  const [geminiResult, setGeminiResult] = useState<{ type: 'success' | 'error', message: string } | null>(null);
+  const [elevenLabsResult, setElevenLabsResult] = useState<{ type: 'success' | 'error', message: string } | null>(null);
 
-  // API 키 테스트
+  // Gemini API 키 테스트
   const testGeminiApi = async () => {
     const apiKey = settings.api?.geminiApiKey;
     if (!apiKey) return;
 
     setTestingGemini(true);
-    setTestResult(null);
+    setGeminiResult(null);
     try {
       const isValid = await window.electronAPI?.validateApiKey?.('gemini', apiKey);
       if (isValid) {
-        setTestResult({ type: 'success', message: t('settings.api.geminiSuccess', 'Gemini API 연결 성공!') });
+        setGeminiResult({ type: 'success', message: '연결 성공' });
       } else {
-        setTestResult({ type: 'error', message: t('settings.api.geminiError', 'Gemini API 연결 실패') });
+        setGeminiResult({ type: 'error', message: '연결 실패' });
       }
     } catch (error: unknown) {
-      const errorMsg = error instanceof Error ? error.message : t('settings.api.geminiError', 'Gemini API 연결 실패');
-      setTestResult({ type: 'error', message: errorMsg });
+      const errorMsg = error instanceof Error ? error.message : '연결 실패';
+      setGeminiResult({ type: 'error', message: errorMsg });
     }
     setTestingGemini(false);
   };
 
+  // ElevenLabs API 키 테스트
   const testElevenLabsApi = async () => {
     setTestingElevenLabs(true);
-    setTestResult(null);
+    setElevenLabsResult(null);
     try {
       const result = await window.electronAPI?.testElevenLabs?.();
       if (result?.success) {
-        setTestResult({ type: 'success', message: t('settings.api.elevenLabsSuccess', 'ElevenLabs API 연결 성공!') });
+        setElevenLabsResult({ type: 'success', message: '연결 성공' });
       } else {
-        setTestResult({ type: 'error', message: result?.message || t('settings.api.elevenLabsError', 'ElevenLabs API 연결 실패') });
+        setElevenLabsResult({ type: 'error', message: result?.message || '연결 실패' });
       }
     } catch (error: unknown) {
-      const errorMsg = error instanceof Error ? error.message : t('settings.api.elevenLabsError', 'ElevenLabs API 연결 실패');
-      setTestResult({ type: 'error', message: errorMsg });
+      const errorMsg = error instanceof Error ? error.message : '연결 실패';
+      setElevenLabsResult({ type: 'error', message: errorMsg });
     }
     setTestingElevenLabs(false);
   };
 
+  const geminiKey = settings.api?.geminiApiKey || '';
+  const elevenLabsKey = settings.api?.elevenLabsApiKey || '';
+
   return (
-    <div className="settings-tab api-settings-tab">
-      {testResult && (
-        <div className={`api-test-result ${testResult.type}`}>
-          {testResult.type === 'success' ? '✅' : '❌'} {testResult.message}
-        </div>
-      )}
-
-      <div className="settings-section">
-        <h3>
-          <span className="section-icon">🤖</span>
-          {t('settings.api.gemini', 'Gemini API')}
-        </h3>
-        <p className="section-description">
-          {t('settings.api.geminiDesc', 'Google Gemini API를 사용하여 이미지를 생성합니다.')}
-        </p>
-
-        <div className="form-group api-key-group">
-          <label>{t('settings.api.geminiKey', 'Gemini API 키')}</label>
-          <div className="api-key-input">
-            <input
-              type={showGeminiKey ? 'text' : 'password'}
-              value={settings.api?.geminiApiKey || ''}
-              onChange={(e) => updateSetting('api.geminiApiKey', e.target.value)}
-              placeholder="AIza..."
-            />
-            <button
-              className="btn-icon"
-              onClick={() => setShowGeminiKey(!showGeminiKey)}
-              title={showGeminiKey ? t('settings.api.hide', '숨기기') : t('settings.api.show', '보기')}
-            >
-              {showGeminiKey ? '👁️' : '👁️‍🗨️'}
-            </button>
-            <button
-              className="btn-secondary"
-              onClick={testGeminiApi}
-              disabled={testingGemini || !settings.api?.geminiApiKey}
-            >
-              {testingGemini ? '⏳' : '🔗'} {t('settings.api.test', '테스트')}
-            </button>
+    <div className="api-settings-container">
+      {/* Gemini API 카드 */}
+      <div className="api-card">
+        <div className="api-card-header">
+          <div className="api-card-icon gemini">
+            <Image size={20} />
           </div>
+          <div className="api-card-title">
+            <h3>Gemini API</h3>
+            <span className="api-card-subtitle">이미지 생성</span>
+          </div>
+          <div className={`api-status ${geminiKey ? 'configured' : 'not-configured'}`}>
+            {geminiKey ? '설정됨' : '미설정'}
+          </div>
+        </div>
+
+        <div className="api-card-body">
+          <div className="api-input-group">
+            <label>API 키</label>
+            <div className="api-input-row">
+              <input
+                type={showGeminiKey ? 'text' : 'password'}
+                value={geminiKey}
+                onChange={(e) => updateSetting('api.geminiApiKey', e.target.value)}
+                placeholder="AIzaSy..."
+                className="api-input"
+              />
+              <button
+                className="api-btn icon"
+                onClick={() => setShowGeminiKey(!showGeminiKey)}
+                title={showGeminiKey ? '숨기기' : '보기'}
+              >
+                {showGeminiKey ? '🙈' : '👁️'}
+              </button>
+              <button
+                className={`api-btn test ${testingGemini ? 'loading' : ''} ${geminiResult?.type || ''}`}
+                onClick={testGeminiApi}
+                disabled={testingGemini || !geminiKey}
+              >
+                {testingGemini ? '...' : geminiResult ? (geminiResult.type === 'success' ? '✓' : '✗') : '테스트'}
+              </button>
+            </div>
+            {geminiResult && (
+              <div className={`api-result ${geminiResult.type}`}>
+                {geminiResult.message}
+              </div>
+            )}
+          </div>
+
           <a
             href="https://aistudio.google.com/app/apikey"
             target="_blank"
             rel="noopener noreferrer"
-            className="api-key-link"
+            className="api-link"
           >
-            🔑 {t('settings.api.getGeminiKey', 'Gemini API 키 발급받기')}
+            <Key size={14} />
+            API 키 발급받기 →
           </a>
         </div>
       </div>
 
-      <div className="settings-section">
-        <h3>
-          <span className="section-icon">🎙️</span>
-          {t('settings.api.elevenLabs', 'ElevenLabs API')}
-        </h3>
-        <p className="section-description">
-          {t('settings.api.elevenLabsDesc', 'ElevenLabs API를 사용하여 고품질 음성을 생성합니다.')}
-        </p>
-
-        <div className="form-group api-key-group">
-          <label>{t('settings.api.elevenLabsKey', 'ElevenLabs API 키')}</label>
-          <div className="api-key-input">
-            <input
-              type={showElevenLabsKey ? 'text' : 'password'}
-              value={settings.api?.elevenLabsApiKey || ''}
-              onChange={(e) => updateSetting('api.elevenLabsApiKey', e.target.value)}
-              placeholder="sk_..."
-            />
-            <button
-              className="btn-icon"
-              onClick={() => setShowElevenLabsKey(!showElevenLabsKey)}
-              title={showElevenLabsKey ? t('settings.api.hide', '숨기기') : t('settings.api.show', '보기')}
-            >
-              {showElevenLabsKey ? '👁️' : '👁️‍🗨️'}
-            </button>
-            <button
-              className="btn-secondary"
-              onClick={testElevenLabsApi}
-              disabled={testingElevenLabs || !settings.api?.elevenLabsApiKey}
-            >
-              {testingElevenLabs ? '⏳' : '🔗'} {t('settings.api.test', '테스트')}
-            </button>
+      {/* ElevenLabs API 카드 */}
+      <div className="api-card">
+        <div className="api-card-header">
+          <div className="api-card-icon elevenlabs">
+            <Volume2 size={20} />
           </div>
+          <div className="api-card-title">
+            <h3>ElevenLabs API</h3>
+            <span className="api-card-subtitle">음성 합성 (TTS)</span>
+          </div>
+          <div className={`api-status ${elevenLabsKey ? 'configured' : 'not-configured'}`}>
+            {elevenLabsKey ? '설정됨' : '미설정'}
+          </div>
+        </div>
+
+        <div className="api-card-body">
+          <div className="api-input-group">
+            <label>API 키</label>
+            <div className="api-input-row">
+              <input
+                type={showElevenLabsKey ? 'text' : 'password'}
+                value={elevenLabsKey}
+                onChange={(e) => updateSetting('api.elevenLabsApiKey', e.target.value)}
+                placeholder="sk_..."
+                className="api-input"
+              />
+              <button
+                className="api-btn icon"
+                onClick={() => setShowElevenLabsKey(!showElevenLabsKey)}
+                title={showElevenLabsKey ? '숨기기' : '보기'}
+              >
+                {showElevenLabsKey ? '🙈' : '👁️'}
+              </button>
+              <button
+                className={`api-btn test ${testingElevenLabs ? 'loading' : ''} ${elevenLabsResult?.type || ''}`}
+                onClick={testElevenLabsApi}
+                disabled={testingElevenLabs || !elevenLabsKey}
+              >
+                {testingElevenLabs ? '...' : elevenLabsResult ? (elevenLabsResult.type === 'success' ? '✓' : '✗') : '테스트'}
+              </button>
+            </div>
+            {elevenLabsResult && (
+              <div className={`api-result ${elevenLabsResult.type}`}>
+                {elevenLabsResult.message}
+              </div>
+            )}
+          </div>
+
           <a
             href="https://elevenlabs.io/app/settings/api-keys"
             target="_blank"
             rel="noopener noreferrer"
-            className="api-key-link"
+            className="api-link"
           >
-            🔑 {t('settings.api.getElevenLabsKey', 'ElevenLabs API 키 발급받기')}
+            <Key size={14} />
+            API 키 발급받기 →
           </a>
-        </div>
-
-        <div className="form-group">
-          <label>{t('settings.api.voice', '음성 선택')}</label>
-          <select
-            value={settings.audio?.tts?.voiceId || 'pNInz6obpgDQGcFmaJgB'}
-            onChange={(e) => updateSetting('audio.tts.voiceId', e.target.value)}
-          >
-            <option value="pNInz6obpgDQGcFmaJgB">Adam (남성, 딥)</option>
-            <option value="EXAVITQu4vr4xnSDxMaL">Bella (여성, 부드러운)</option>
-            <option value="ErXwobaYiN019PkySvjV">Antoni (남성, 친근한)</option>
-            <option value="MF3mGyEYCl7XYWbV9V6O">Elli (여성, 젊은)</option>
-            <option value="TxGEqnHWrfWFTfGW9XjX">Josh (남성, 젊은)</option>
-            <option value="VR6AewLTigWG4xSOukaG">Arnold (남성, 강한)</option>
-            <option value="pMsXgVXv3BLzUgSXRplE">Serena (여성, 부드러운)</option>
-            <option value="yoZ06aMxZJJ28mfd3POQ">Sam (남성, 내레이션)</option>
-          </select>
         </div>
       </div>
 
+    </div>
+  );
+};
+
+/**
+ * 스타일 관리 탭 (Phase 6: StyleManager 컴포넌트 사용)
+ */
+const StyleManagementTab: React.FC = () => {
+  return (
+    <div className="settings-tab-content">
+      <StyleManager />
+    </div>
+  );
+};
+
+/**
+ * 제작 설정 탭 (SettingsPanel2에서 이관)
+ */
+const ProductionSettingsTab: React.FC = () => {
+  const { t } = useTranslation();
+  const {
+    production,
+    setTargetSceneCount,
+    setTargetDuration,
+    setSubtitlesPerScene,
+    setScriptMode,
+    setEnableAudio,
+    setEnableSubtitle
+  } = useProductionSettings();
+
+  return (
+    <div className="settings-tab-content">
+      {/* 영상 길이 설정 */}
       <div className="settings-section">
         <h3>
-          <span className="section-icon">💡</span>
-          {t('settings.api.tips', 'API 사용 팁')}
+          <span className="section-icon">⏱️</span>
+          {t('settings.production.duration', '영상 길이')}
         </h3>
-        <div className="api-tips">
-          <div className="tip-card">
-            <span className="tip-icon">🆓</span>
-            <div className="tip-content">
-              <strong>{t('settings.api.freeTierTitle', '무료 티어')}</strong>
-              <p>{t('settings.api.freeTierDesc', 'Gemini와 ElevenLabs 모두 무료 티어를 제공합니다.')}</p>
-            </div>
+
+        <div className="form-row-2">
+          <div className="form-group">
+            <label>{t('settings.production.targetScenes', '목표 씬 수')}</label>
+            <input
+              type="number"
+              min={0}
+              max={200}
+              value={production.targetSceneCount || ''}
+              onChange={(e) => setTargetSceneCount(parseInt(e.target.value) || 0)}
+              placeholder={t('settings.production.auto', '자동')}
+            />
+            <span className="form-hint">{t('settings.production.targetScenesHint', '0 = 자동 결정')}</span>
           </div>
-          <div className="tip-card">
-            <span className="tip-icon">🔒</span>
-            <div className="tip-content">
-              <strong>{t('settings.api.securityTitle', '보안')}</strong>
-              <p>{t('settings.api.securityDesc', 'API 키는 로컬에 안전하게 저장됩니다.')}</p>
-            </div>
+          <div className="form-group">
+            <label>{t('settings.production.targetDuration', '목표 시간 (분)')}</label>
+            <input
+              type="number"
+              min={0}
+              max={60}
+              value={production.targetDuration ? production.targetDuration / 60 : ''}
+              onChange={(e) => setTargetDuration((parseInt(e.target.value) || 0) * 60)}
+              placeholder={t('settings.production.auto', '자동')}
+            />
+            <span className="form-hint">{t('settings.production.targetDurationHint', '0 = 자동 결정')}</span>
           </div>
-          <div className="tip-card">
-            <span className="tip-icon">📊</span>
-            <div className="tip-content">
-              <strong>{t('settings.api.usageTitle', '사용량')}</strong>
-              <p>{t('settings.api.usageDesc', '각 서비스 대시보드에서 사용량을 확인하세요.')}</p>
-            </div>
-          </div>
+        </div>
+      </div>
+
+      {/* 자막 설정 */}
+      <div className="settings-section">
+        <h3>
+          <span className="section-icon">📝</span>
+          {t('settings.production.subtitles', '자막 설정')}
+        </h3>
+
+        <div className="form-group">
+          <label>{t('settings.production.subtitlesPerScene', '씬당 자막 수')}</label>
+          <select
+            value={production.subtitlesPerScene}
+            onChange={(e) => setSubtitlesPerScene(e.target.value)}
+          >
+            <option value="1-3">1-3개 (짧은 씬)</option>
+            <option value="2-4">2-4개 (기본)</option>
+            <option value="3-6">3-6개 (중간)</option>
+            <option value="3-8">3-8개 (상세)</option>
+            <option value="5-10">5-10개 (긴 씬)</option>
+            <option value="8-15">8-15개 (매우 긴 씬)</option>
+          </select>
+        </div>
+
+        <div className="toggle-row">
+          <span>{t('settings.production.enableSubtitle', '자막 표시')}</span>
+          <label className="toggle-switch">
+            <input
+              type="checkbox"
+              checked={production.enableSubtitle}
+              onChange={(e) => setEnableSubtitle(e.target.checked)}
+            />
+            <span className="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      {/* 대본 처리 설정 */}
+      <div className="settings-section">
+        <h3>
+          <span className="section-icon">📄</span>
+          {t('settings.production.script', '대본 처리')}
+        </h3>
+
+        <div className="form-group">
+          <label>{t('settings.production.scriptMode', '대본 모드')}</label>
+          <select
+            value={production.scriptMode}
+            onChange={(e) => setScriptMode(e.target.value as 'preserve' | 'rewrite' | 'expand')}
+          >
+            <option value="preserve">{t('settings.production.preserve', '원본 유지')}</option>
+            <option value="rewrite">{t('settings.production.rewrite', '다시 작성')}</option>
+            <option value="expand">{t('settings.production.expand', '확장')}</option>
+          </select>
+          <span className="form-hint">
+            {production.scriptMode === 'preserve' && t('settings.production.preserveHint', '입력된 대본을 그대로 사용합니다.')}
+            {production.scriptMode === 'rewrite' && t('settings.production.rewriteHint', 'AI가 대본을 다시 작성합니다.')}
+            {production.scriptMode === 'expand' && t('settings.production.expandHint', 'AI가 대본을 확장합니다.')}
+          </span>
+        </div>
+      </div>
+
+      {/* 오디오 설정 */}
+      <div className="settings-section">
+        <h3>
+          <span className="section-icon">🔊</span>
+          {t('settings.production.audio', '오디오')}
+        </h3>
+
+        <div className="toggle-row">
+          <span>{t('settings.production.enableAudio', 'TTS 음성 사용')}</span>
+          <label className="toggle-switch">
+            <input
+              type="checkbox"
+              checked={production.enableAudio}
+              onChange={(e) => setEnableAudio(e.target.checked)}
+            />
+            <span className="toggle-slider"></span>
+          </label>
         </div>
       </div>
     </div>

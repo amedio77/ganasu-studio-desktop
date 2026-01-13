@@ -13,9 +13,6 @@ import {
   ReferenceImage
 } from '../types/settings';
 
-// 기존 StyleConfig 타입 (하위 호환성)
-import { StyleConfig as LegacyStyleConfig } from '../types';
-
 /**
  * 활성화된 프롬프트 모듈들을 순서대로 조합
  */
@@ -175,97 +172,6 @@ export const buildImagePromptWithSettings = (
     prompt: parts.join('\n\n'),
     images
   };
-};
-
-/**
- * 기존 StyleConfig를 새 설정 형식으로 변환
- */
-export const convertLegacyConfig = (
-  legacyConfig: LegacyStyleConfig
-): Partial<ImageGenerationSettings> => {
-  return {
-    style: {
-      baseStyle: legacyConfig.baseStyle || '',
-      presetId: undefined,
-      customPrompt: ''
-    },
-    additionalPrompt: legacyConfig.additionalPrompt || '',
-    negativePrompt: '',
-    constraints: {
-      singleCut: legacyConfig.constraints?.singleCut ?? true,
-      noText: legacyConfig.constraints?.noText ?? true,
-      cinematicBg: legacyConfig.constraints?.cinematicBg ?? false,
-      koreanCharacters: legacyConfig.constraints?.koreanCharacters ?? false,
-      nightMood: legacyConfig.constraints?.nightMood ?? false,
-      vibrantColors: legacyConfig.constraints?.vibrantColors ?? false
-    }
-  };
-};
-
-/**
- * 레거시 호환 프롬프트 빌더
- * 기존 buildImagePrompt 함수와 동일한 시그니처
- */
-export const buildImagePromptLegacy = (
-  visualPrompt: string,
-  config: LegacyStyleConfig
-): string => {
-  const parts: string[] = [];
-
-  // 스토리 컨텍스트
-  if (config.storyContext) {
-    parts.push(`[Story Context: ${config.storyContext}]`);
-  }
-
-  // 주요 캐릭터
-  if (config.mainCharacters && config.mainCharacters.length > 0) {
-    parts.push(`[Characters: ${config.mainCharacters.join('; ')}]`);
-  }
-
-  // 씬별 시각적 프롬프트
-  parts.push(visualPrompt);
-
-  // 기본 스타일
-  if (config.baseStyle) {
-    parts.push(`Style: ${config.baseStyle}`);
-  }
-
-  // 글로벌 스타일
-  if (config.globalStyleFromFile) {
-    parts.push(`Global guidelines: ${config.globalStyleFromFile}`);
-  }
-
-  // 추가 지시사항
-  if (config.additionalPrompt) {
-    parts.push(`Additional: ${config.additionalPrompt}`);
-  }
-
-  // 제약조건
-  const constraintTexts: string[] = [];
-  if (config.constraints.singleCut) constraintTexts.push('Single continuous shot, NO split screens, NO multiple panels, NO collage');
-  if (config.constraints.noText) constraintTexts.push('NO text, NO watermarks, NO logos, NO subtitles in the image itself, NO UI elements');
-  if (config.constraints.cinematicBg) constraintTexts.push('Cinematic background, professional lighting, movie scene composition');
-  if (config.constraints.koreanCharacters) constraintTexts.push('Korean ethnicity characters only, authentic Korean features and styling');
-  if (config.constraints.nightMood) constraintTexts.push('Dark atmosphere, night scene, moonlight or artificial lighting');
-  if (config.constraints.vibrantColors) constraintTexts.push('Vibrant colors, saturated tones, eye-catching visuals');
-
-  if (constraintTexts.length > 0) {
-    parts.push(`CONSTRAINTS: ${constraintTexts.join('. ')}`);
-  }
-
-  // 실사 스타일 네거티브 프롬프트
-  const isRealisticStyle = config.baseStyle && (
-    config.baseStyle.toLowerCase().includes('realistic') ||
-    config.baseStyle.toLowerCase().includes('photorealistic') ||
-    config.baseStyle.includes('실사') ||
-    config.baseStyle.includes('사실적')
-  );
-
-  if (isRealisticStyle) {
-    parts.push(`NEGATIVE: cartoon, anime, illustration, drawing, painted, artificial, CGI, rendered, 3D, digital art`);
-  }
-
-  return parts.join('\n\n');
 };
 
 /**

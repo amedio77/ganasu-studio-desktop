@@ -7,7 +7,7 @@
  */
 
 import React from 'react';
-import { Sparkles, Download, Square, Loader2, ImageIcon, Volume2 } from 'lucide-react';
+import { Sparkles, Download, Square, Loader2, ImageIcon, Volume2, Layers, RefreshCw } from 'lucide-react';
 
 interface ActionBarProps {
   // 진행률
@@ -26,16 +26,27 @@ interface ActionBarProps {
   pendingImageCount: number;
   pendingTTSCount: number;
 
+  // 재생성용 - 이미 존재하는 항목 수
+  existingImageCount?: number;  // 이미지가 있는 씬 수
+  existingTTSCount?: number;    // TTS가 있는 자막 수
+
   // 이벤트 핸들러
   onStartProduction: () => void;
   onGenerateImages: () => void;
+  onRegenerateAllImages?: () => void;  // 이미지 전체 재생성
   onGenerateTTS: () => void;
+  onRegenerateAllTTS?: () => void;     // TTS 전체 재생성
   onExportVideo: () => void;
   onCancel: () => void;
 
   // 옵션
   enableAudio: boolean;
   hasScenes: boolean;
+
+  // Phase 8: 일괄 효과 설정
+  showBatchEffects?: boolean;
+  onToggleBatchEffects?: () => void;
+  selectedSceneCount?: number;
 }
 
 export const ActionBar: React.FC<ActionBarProps> = ({
@@ -45,13 +56,20 @@ export const ActionBar: React.FC<ActionBarProps> = ({
   canExportVideo,
   pendingImageCount,
   pendingTTSCount,
+  existingImageCount = 0,
+  existingTTSCount = 0,
   onStartProduction,
   onGenerateImages,
+  onRegenerateAllImages,
   onGenerateTTS,
+  onRegenerateAllTTS,
   onExportVideo,
   onCancel,
   enableAudio,
-  hasScenes
+  hasScenes,
+  showBatchEffects,
+  onToggleBatchEffects,
+  selectedSceneCount = 0
 }) => {
   const progressPercent = progress && progress.total > 0
     ? Math.round((progress.current / progress.total) * 100)
@@ -92,7 +110,29 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           </button>
         ) : (
           <>
-            {/* 이미지 생성 버튼 */}
+            {/* 씬분할 (대본 분석) - 맨 왼쪽 */}
+            <button
+              className="btn btn-primary"
+              onClick={onStartProduction}
+              disabled={!canStartProduction}
+            >
+              <Sparkles size={16} />
+              씬분할
+            </button>
+
+            {/* Phase 8: 일괄 효과 설정 토글 - 씬분할 다음 */}
+            {hasScenes && onToggleBatchEffects && (
+              <button
+                className={`btn btn-toggle ${showBatchEffects ? 'active' : ''}`}
+                onClick={onToggleBatchEffects}
+                title="씬 애니메이션 일괄 설정"
+              >
+                <Layers size={16} />
+                효과 {selectedSceneCount > 0 && `(${selectedSceneCount})`}
+              </button>
+            )}
+
+            {/* 이미지 생성 버튼 - 이미지 없는 씬이 있을 때 */}
             {hasScenes && pendingImageCount > 0 && (
               <button
                 className="btn btn-secondary"
@@ -100,6 +140,18 @@ export const ActionBar: React.FC<ActionBarProps> = ({
               >
                 <ImageIcon size={16} />
                 이미지 ({pendingImageCount})
+              </button>
+            )}
+
+            {/* 이미지 전체 재생성 버튼 - 이미 이미지가 있고, 대기 중인 게 없을 때 */}
+            {hasScenes && existingImageCount > 0 && pendingImageCount === 0 && onRegenerateAllImages && (
+              <button
+                className="btn btn-ghost"
+                onClick={onRegenerateAllImages}
+                title="모든 이미지 재생성 (현재 스타일 설정 적용)"
+              >
+                <RefreshCw size={16} />
+                이미지 재생성
               </button>
             )}
 
@@ -114,15 +166,17 @@ export const ActionBar: React.FC<ActionBarProps> = ({
               </button>
             )}
 
-            {/* 메인 액션: AI 제작 */}
-            <button
-              className="btn btn-primary"
-              onClick={onStartProduction}
-              disabled={!canStartProduction}
-            >
-              <Sparkles size={16} />
-              AI 제작
-            </button>
+            {/* TTS 전체 재생성 버튼 - 이미 TTS가 있을 때만 표시 */}
+            {enableAudio && hasScenes && existingTTSCount > 0 && pendingTTSCount === 0 && onRegenerateAllTTS && (
+              <button
+                className="btn btn-ghost"
+                onClick={onRegenerateAllTTS}
+                title="모든 TTS 재생성"
+              >
+                <RefreshCw size={16} />
+                TTS 재생성
+              </button>
+            )}
 
             {/* 내보내기 */}
             {canExportVideo && (
