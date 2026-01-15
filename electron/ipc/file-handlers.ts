@@ -94,6 +94,48 @@ export function registerFileHandlers(ipcMain: IpcMain, projectService: ProjectSe
   });
 
   /**
+   * 전체 이미지 다운로드 (폴더에 저장)
+   * @param images - 이미지 배열 [{data: base64, filename: string}]
+   * @param folderPath - 저장할 폴더 경로
+   */
+  ipcMain.handle('download-all-images', async (_, images: { data: string; filename: string }[], folderPath: string): Promise<{ success: boolean; savedCount: number; error?: string }> => {
+    try {
+      logDebug('FileHandler', 'Downloading all images', { count: images.length, folderPath });
+
+      // 폴더가 없으면 생성
+      if (!fs.existsSync(folderPath)) {
+        fs.mkdirSync(folderPath, { recursive: true });
+      }
+
+      let savedCount = 0;
+      for (const image of images) {
+        try {
+          // base64 데이터 추출 (data:image/png;base64, 제거)
+          const base64Data = image.data.replace(/^data:image\/\w+;base64,/, '');
+          const buffer = Buffer.from(base64Data, 'base64');
+
+          const filePath = path.join(folderPath, image.filename);
+          fs.writeFileSync(filePath, buffer);
+          savedCount++;
+        } catch (err) {
+          logError('FileHandler', 'Failed to save image', {
+            filename: image.filename,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      }
+
+      logDebug('FileHandler', 'Images downloaded', { savedCount, total: images.length });
+      return { success: true, savedCount };
+    } catch (error) {
+      logError('FileHandler', 'Failed to download images', {
+        error: error instanceof Error ? error.message : String(error)
+      });
+      return { success: false, savedCount: 0, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  /**
    * 정적 이미지 파일 읽기 (public 폴더 내 파일을 base64로 반환)
    * @param relativePath - public 폴더 기준 상대 경로 (예: "/image/cat-stickman.png")
    * @returns base64 데이터 URL 또는 null

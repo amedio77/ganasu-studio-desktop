@@ -526,6 +526,20 @@ const ApiSettingsTab: React.FC = () => {
             )}
           </div>
 
+          {/* 이미지 생성 모델 선택 */}
+          <div className="api-input-group" style={{ marginTop: '12px' }}>
+            <label>이미지 생성 모델</label>
+            <select
+              value={settings.api?.imageModel || ''}
+              onChange={(e) => updateSetting('api.imageModel', e.target.value)}
+              className="api-input"
+              style={{ padding: '8px 12px' }}
+            >
+              <option value="gemini-3-pro-image-preview">Nano Banana Pro (고품질 4K, 권장)</option>
+              <option value="gemini-2.5-flash-image">Nano Banana (빠른 생성)</option>
+            </select>
+          </div>
+
           <a
             href="https://aistudio.google.com/app/apikey"
             target="_blank"
@@ -624,12 +638,37 @@ const ProductionSettingsTab: React.FC = () => {
     setTargetDuration,
     setSubtitlesPerScene,
     setScriptMode,
+    setSceneMode,
     setEnableAudio,
     setEnableSubtitle
   } = useProductionSettings();
 
   return (
     <div className="settings-tab-content">
+      {/* 씬 생성 모드 */}
+      <div className="settings-section">
+        <h3>
+          <span className="section-icon">🎬</span>
+          {t('settings.production.sceneMode', '씬 생성 모드')}
+        </h3>
+
+        <div className="form-group">
+          <label>{t('settings.production.sceneModeSelect', '씬 분할 방식')}</label>
+          <select
+            value={production.sceneMode || 'auto'}
+            onChange={(e) => setSceneMode(e.target.value as 'auto' | 'fixed')}
+          >
+            <option value="auto">🤖 자동 (AI가 문맥별로 그룹화)</option>
+            <option value="fixed">📝 고정 (1문장 = 1씬 = 1이미지)</option>
+          </select>
+          <span className="form-hint">
+            {production.sceneMode === 'fixed'
+              ? t('settings.production.sceneModeFixedHint', '각 문장마다 개별 씬과 이미지가 생성됩니다. 세밀한 제어에 적합.')
+              : t('settings.production.sceneModeAutoHint', 'AI가 문맥을 분석하여 연관된 문장들을 하나의 씬으로 그룹화합니다.')}
+          </span>
+        </div>
+      </div>
+
       {/* 영상 길이 설정 */}
       <div className="settings-section">
         <h3>
@@ -647,8 +686,13 @@ const ProductionSettingsTab: React.FC = () => {
               value={production.targetSceneCount || ''}
               onChange={(e) => setTargetSceneCount(parseInt(e.target.value) || 0)}
               placeholder={t('settings.production.auto', '자동')}
+              disabled={production.sceneMode === 'fixed'}
             />
-            <span className="form-hint">{t('settings.production.targetScenesHint', '0 = 자동 결정')}</span>
+            <span className="form-hint">
+              {production.sceneMode === 'fixed'
+                ? t('settings.production.targetScenesFixedHint', '고정 모드에서는 문장 수에 따라 자동 결정')
+                : t('settings.production.targetScenesHint', '0 = 자동 결정')}
+            </span>
           </div>
           <div className="form-group">
             <label>{t('settings.production.targetDuration', '목표 시간 (분)')}</label>
@@ -674,17 +718,31 @@ const ProductionSettingsTab: React.FC = () => {
 
         <div className="form-group">
           <label>{t('settings.production.subtitlesPerScene', '씬당 자막 수')}</label>
-          <select
-            value={production.subtitlesPerScene}
-            onChange={(e) => setSubtitlesPerScene(e.target.value)}
-          >
-            <option value="1-3">1-3개 (짧은 씬)</option>
-            <option value="2-4">2-4개 (기본)</option>
-            <option value="3-6">3-6개 (중간)</option>
-            <option value="3-8">3-8개 (상세)</option>
-            <option value="5-10">5-10개 (긴 씬)</option>
-            <option value="8-15">8-15개 (매우 긴 씬)</option>
-          </select>
+          {production.sceneMode === 'fixed' ? (
+            <>
+              <input
+                type="text"
+                value="1개 (고정)"
+                disabled
+                className="input-disabled"
+              />
+              <span className="form-hint">
+                {t('settings.production.subtitlesFixedHint', '고정 모드에서는 씬당 1개의 자막(문장)이 할당됩니다.')}
+              </span>
+            </>
+          ) : (
+            <select
+              value={production.subtitlesPerScene}
+              onChange={(e) => setSubtitlesPerScene(e.target.value)}
+            >
+              <option value="1-3">1-3개 (짧은 씬)</option>
+              <option value="2-4">2-4개 (기본)</option>
+              <option value="3-6">3-6개 (중간)</option>
+              <option value="3-8">3-8개 (상세)</option>
+              <option value="5-10">5-10개 (긴 씬)</option>
+              <option value="8-15">8-15개 (매우 긴 씬)</option>
+            </select>
+          )}
         </div>
 
         <div className="toggle-row">

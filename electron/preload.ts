@@ -10,13 +10,21 @@ import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
 
 export type ScriptMode = 'preserve' | 'regenerate';
 
+/**
+ * 씬 생성 모드
+ * - 'auto': AI가 시각적 맥락에 따라 씬 분할 (기존 방식)
+ * - 'fixed': 문장당 1씬 = 1이미지 (신규)
+ */
+export type SceneMode = 'auto' | 'fixed';
+
 export interface ScriptAnalysisOptions {
   projectId?: string;         // 프로젝트 ID (결과 저장용)
   targetSceneCount?: number;  // 목표 씬 개수 (0이면 자동)
   targetDuration?: number;    // 목표 영상 길이 (분, 0이면 자동)
-  subtitlesPerScene?: string; // 씬당 자막 개수 범위 (예: "3-20")
+  subtitlesPerScene?: string; // 씬당 자막 개수 범위 (예: "3-20") - auto 모드에서만 사용
   scriptMode?: ScriptMode;    // 원문 보존 또는 재생성
   stylePrompt?: string;       // 스타일 프롬프트
+  sceneMode?: SceneMode;      // 씬 생성 모드 ('auto' | 'fixed')
 }
 
 export interface ScriptAnalysisResult {
@@ -93,6 +101,11 @@ export interface ElectronAPI {
   testElevenLabs: (voiceId?: string) => Promise<{ success: boolean; message: string }>;
   validateApiKey: (type: 'gemini' | 'elevenlabs', apiKey: string) => Promise<boolean>;
   parseStyle: (request: StyleParseRequest) => Promise<StyleParseResult>;
+  regenerateVisualPrompt: (request: RegenerateVisualPromptRequest) => Promise<RegenerateVisualPromptResult>;
+
+  // Speech-to-Text (STT)
+  transcribeAudio: (audioPath: string, options?: TranscribeOptions) => Promise<TranscribeResult>;
+  saveUploadedAudio: (bufferData: number[], fileName: string, projectId?: string) => Promise<SaveUploadedAudioResult>;
 
   // Project Management
   createProject: (name: string) => Promise<Project>;
@@ -106,6 +119,7 @@ export interface ElectronAPI {
   saveAudioToProject: (projectId: string, sceneId: string, subtitleId: string, audioData: ArrayBuffer) => Promise<string>;
   getProjectPath: (projectId: string) => Promise<string>;
   readStaticImage: (relativePath: string) => Promise<string | null>;
+  downloadAllImages: (images: { data: string; filename: string }[], folderPath: string) => Promise<{ success: boolean; savedCount: number; error?: string }>;
 
   // Script Analysis History
   loadLatestScriptAnalysis: (projectId: string) => Promise<StoredScriptAnalysisResult | null>;
@@ -116,6 +130,11 @@ export interface ElectronAPI {
   encodeVideo: (options: EncodeOptions) => Promise<string>;
   encodeVideoDirect: (options: DirectEncodeOptions) => Promise<DirectEncodeResult>;
   cancelEncode: () => Promise<boolean>;
+
+  // Ken Burns 렌더러
+  getKenBurnsRenderers: () => Promise<KenBurnsRenderersResult>;
+  setKenBurnsRenderer: (type: KenBurnsRendererType) => Promise<KenBurnsRendererResult>;
+  getKenBurnsRenderer: () => Promise<KenBurnsRendererResult>;
 
   // Python/MoviePy (부드러운 Ken Burns 효과)
   checkPython: () => Promise<PythonStatus>;
@@ -208,15 +227,19 @@ interface ImageGenOptions {
   style?: string;
   characterRef?: string;
   characterDescription?: string;
-  aspectRatio?: string;
+  aspectRatio?: string;  // 지원 모델: gemini-2.5-flash-image, gemini-3-pro-image-preview
+  imageSize?: '1K' | '2K' | '4K';  // gemini-3-pro-image-preview 전용 (4K 고품질)
   maxRetries?: number;
   referenceImages?: string[];  // 다중 참조 이미지 지원 (base64 data URLs)
+  seed?: number;  // 배치 이미지 일관성을 위한 시드값
+  model?: string;  // 이미지 생성 모델 (Gemini 모델 ID)
 }
 
 interface ImageGenResult {
   success: boolean;
   imageData?: string;
   error?: string;
+  warnings?: string[];  // 참조 이미지 로드 실패 등의 경고 메시지
 }
 
 interface TTSOptions {
@@ -256,6 +279,52 @@ interface StyleParseResult {
     confidence: number;
     reasoning: string;
   };
+  error?: string;
+}
+
+interface RegenerateVisualPromptRequest {
+  subtitles: string[];
+  currentPrompt?: string;
+  globalContext?: string;
+  sceneIndex?: number;
+}
+
+interface RegenerateVisualPromptResult {
+  success: boolean;
+  visualPrompt?: string;
+  error?: string;
+}
+
+// STT (Speech-to-Text) 타입
+interface TranscribeOptions {
+  languageCode?: string;
+  timestampGranularity?: 'word' | 'character';
+  numSpeakers?: number;
+  tagAudioEvents?: boolean;
+}
+
+interface TranscribeResult {
+  success: boolean;
+  text?: string;
+  words?: TranscribedWord[];
+  languageCode?: string;
+  totalDuration?: number;
+  error?: string;
+}
+
+interface TranscribedWord {
+  text: string;
+  start: number;
+  end: number;
+  type: 'word' | 'punctuation' | 'spacing';
+  speakerId?: string;
+  confidence?: number;
+}
+
+interface SaveUploadedAudioResult {
+  success: boolean;
+  savedPath?: string;
+  duration?: number;
   error?: string;
 }
 
@@ -328,6 +397,10 @@ interface DirectEncodeOptions {
 interface DirectSceneData {
   id: string;
   imageData: string;        // base64 data URL
+  motionType?: string;      // 모션 효과: zoomIn, zoomOut, panLeft, panRight 등
+  transitionType?: string;  // 전환 효과: fade, slide, cut 등
+  motionIntensity?: number; // 모션 강도: 0.01 ~ 0.5 (기본값: 모션 타입별 기본값)
+  motionFrequency?: number; // 모션 주파수: 0.1 ~ 15 Hz (shake, pulse 등에 사용)
   subtitles: DirectSubtitleData[];
 }
 
@@ -340,6 +413,29 @@ interface DirectSubtitleData {
 interface DirectEncodeResult {
   success: boolean;
   outputPath?: string;
+  error?: string;
+}
+
+// Ken Burns 렌더러 타입
+type KenBurnsRendererType = 'auto' | 'sharp' | 'webgpu';
+
+interface KenBurnsRendererStatus {
+  type: KenBurnsRendererType;
+  name: string;
+  available: boolean;
+  description: string;
+  gpuInfo?: string;
+}
+
+interface KenBurnsRenderersResult {
+  success: boolean;
+  renderers?: KenBurnsRendererStatus[];
+  error?: string;
+}
+
+interface KenBurnsRendererResult {
+  success: boolean;
+  type?: KenBurnsRendererType;
   error?: string;
 }
 
@@ -432,6 +528,11 @@ const electronAPI: ElectronAPI = {
   testElevenLabs: (voiceId) => ipcRenderer.invoke('test-elevenlabs', voiceId),
   validateApiKey: (type, apiKey) => ipcRenderer.invoke('validate-api-key', type, apiKey),
   parseStyle: (request) => ipcRenderer.invoke('parse-style', request),
+  regenerateVisualPrompt: (request) => ipcRenderer.invoke('regenerate-visual-prompt', request),
+
+  // Speech-to-Text (STT)
+  transcribeAudio: (audioPath, options) => ipcRenderer.invoke('transcribe-audio', audioPath, options),
+  saveUploadedAudio: (bufferData, fileName, projectId) => ipcRenderer.invoke('save-uploaded-audio', bufferData, fileName, projectId),
 
   // Project Management
   createProject: (name) => ipcRenderer.invoke('create-project', name),
@@ -447,6 +548,7 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('save-audio-to-project', projectId, sceneId, subtitleId, audioData),
   getProjectPath: (projectId) => ipcRenderer.invoke('get-project-path', projectId),
   readStaticImage: (relativePath) => ipcRenderer.invoke('read-static-image', relativePath),
+  downloadAllImages: (images, folderPath) => ipcRenderer.invoke('download-all-images', images, folderPath),
 
   // Script Analysis History
   loadLatestScriptAnalysis: (projectId) => ipcRenderer.invoke('load-latest-script-analysis', projectId),
@@ -457,6 +559,11 @@ const electronAPI: ElectronAPI = {
   encodeVideo: (options) => ipcRenderer.invoke('encode-video', options),
   encodeVideoDirect: (options) => ipcRenderer.invoke('encode-video-direct', options),
   cancelEncode: () => ipcRenderer.invoke('cancel-encode'),
+
+  // Ken Burns 렌더러
+  getKenBurnsRenderers: () => ipcRenderer.invoke('kenburns:get-available-renderers'),
+  setKenBurnsRenderer: (type) => ipcRenderer.invoke('kenburns:set-renderer', type),
+  getKenBurnsRenderer: () => ipcRenderer.invoke('kenburns:get-renderer'),
 
   // Python/MoviePy (부드러운 Ken Burns 효과)
   checkPython: () => ipcRenderer.invoke('check-python'),

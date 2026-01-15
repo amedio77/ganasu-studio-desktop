@@ -74,6 +74,166 @@ export const GLOBAL_STYLE_PRESETS = {
 export type GlobalStyleId = keyof typeof GLOBAL_STYLE_PRESETS;
 
 /**
+ * 스타일별 품질 향상 프롬프트
+ * 각 스타일에 맞는 조명, 디테일, 카메라, 배경 프롬프트 정의
+ *
+ * Gemini 권장 구조 기반:
+ * - lighting: 조명 설정
+ * - detail: 해상도/디테일 수준
+ * - camera: 카메라/렌즈 효과
+ * - background: 배경/환경 묘사
+ */
+export interface QualityEnhancer {
+  lighting: string;
+  detail: string;
+  camera: string;
+  background: string;
+}
+
+export const QUALITY_ENHANCERS: Record<GlobalStyleId, QualityEnhancer> = {
+  cinematic: {
+    lighting: 'professional cinematic lighting, three-point lighting setup, dramatic shadows',
+    detail: '8K resolution, ultra-sharp focus, fine texture detail',
+    camera: 'shallow depth of field, anamorphic lens, subtle lens flare',
+    background: 'detailed cinematic environment, atmospheric depth, volumetric lighting'
+  },
+  realistic: {
+    lighting: 'natural lighting, soft realistic shadows, ambient occlusion',
+    detail: 'photorealistic rendering, 8K, hyper-detailed textures',
+    camera: '85mm portrait lens, natural bokeh, professional photography',
+    background: 'realistic detailed environment, natural atmosphere, depth layers'
+  },
+  ghibli: {
+    lighting: 'soft warm lighting, gentle diffused shadows, magical glow',
+    detail: 'hand-painted detail, watercolor texture, painterly strokes',
+    camera: 'wide establishing composition, painterly perspective',
+    background: 'lush detailed backgrounds, Studio Ghibli environment art, whimsical nature'
+  },
+  pixar: {
+    lighting: 'bright colorful lighting, soft shadows, rim lighting',
+    detail: 'clean 3D rendering, smooth surfaces, vibrant detail',
+    camera: 'dynamic camera angles, expressive composition',
+    background: 'detailed 3D environment, colorful stylized world, depth of field'
+  },
+  watercolor: {
+    lighting: 'soft diffused lighting, gentle color gradients',
+    detail: 'watercolor texture, soft edges, flowing colors',
+    camera: 'artistic composition, painterly framing',
+    background: 'watercolor wash background, soft color blending, artistic atmosphere'
+  },
+  minimal: {
+    lighting: 'clean even lighting, minimal shadows',
+    detail: '', // 의도적으로 비움 - 미니멀 스타일은 디테일 강조하지 않음
+    camera: '',
+    background: 'simple clean background, negative space, minimal elements'
+  },
+  webtoon: {
+    lighting: 'flat cel-shading, clean shadows, bold lighting',
+    detail: 'crisp line art, clean digital rendering',
+    camera: 'dynamic manga-style composition, expressive angles',
+    background: 'detailed webtoon backgrounds, screen tone effects, urban/fantasy settings'
+  },
+  retro: {
+    lighting: 'warm nostalgic lighting, CRT glow effect',
+    detail: 'pixel art detail, retro texture, vintage grain',
+    camera: 'classic composition, retro aspect ratio feel',
+    background: '80s/90s aesthetic environment, neon accents, nostalgic atmosphere'
+  },
+  ukiyoe: {
+    lighting: 'flat traditional lighting, no harsh shadows',
+    detail: 'woodblock print texture, bold outlines, flat color areas',
+    camera: 'traditional Japanese composition, asymmetric balance',
+    background: 'ukiyo-e style landscapes, traditional Japanese scenery, wave patterns'
+  }
+};
+
+/**
+ * 유니버설 품질 향상 프롬프트
+ * 스타일 중립적 - 어떤 스타일과도 충돌하지 않는 기본 품질 향상
+ * basePreset이 없는 커스텀 스타일에 사용
+ */
+export const UNIVERSAL_QUALITY_ENHANCER: QualityEnhancer = {
+  lighting: 'professional studio lighting, balanced exposure, natural shadows',
+  detail: 'high resolution, sharp focus, fine details, 4K quality',
+  camera: 'professional composition, balanced framing, intentional focus',
+  background: 'detailed environment, coherent atmosphere, depth and dimension'
+};
+
+/**
+ * 키워드 기반 스타일 감지 맵
+ * 커스텀 스타일 프롬프트에서 키워드를 분석하여 적절한 품질 프리셋 추론
+ */
+export const STYLE_KEYWORD_MAP: { keywords: string[]; styleId: GlobalStyleId }[] = [
+  { keywords: ['anime', 'cartoon', 'animated', 'animation', 'manga'], styleId: 'ghibli' },
+  { keywords: ['realistic', 'photo', 'real', 'photography', 'photorealistic'], styleId: 'realistic' },
+  { keywords: ['minimal', 'simple', 'clean', 'flat', 'minimalist'], styleId: 'minimal' },
+  { keywords: ['pixel', 'retro', '8-bit', '16-bit', 'vintage', 'nostalgic'], styleId: 'retro' },
+  { keywords: ['watercolor', 'painting', 'painted', 'artistic', 'brush'], styleId: 'watercolor' },
+  { keywords: ['cinematic', 'movie', 'film', 'dramatic', 'hollywood'], styleId: 'cinematic' },
+  { keywords: ['webtoon', 'comic', 'manhwa', 'webcomic'], styleId: 'webtoon' },
+  { keywords: ['3d', 'render', 'cgi', 'pixar', 'disney'], styleId: 'pixar' },
+  { keywords: ['ukiyo-e', 'woodblock', 'japanese', 'traditional'], styleId: 'ukiyoe' }
+];
+
+/**
+ * 프롬프트에서 스타일 키워드를 분석하여 가장 적합한 스타일 ID 반환
+ * @param prompt - 분석할 프롬프트 문자열
+ * @returns 감지된 스타일 ID 또는 null
+ */
+export const detectStyleFromPrompt = (prompt: string): GlobalStyleId | null => {
+  if (!prompt) return null;
+
+  const lowerPrompt = prompt.toLowerCase();
+  let bestMatch: { styleId: GlobalStyleId; count: number } | null = null;
+
+  for (const mapping of STYLE_KEYWORD_MAP) {
+    const matchCount = mapping.keywords.filter(kw => lowerPrompt.includes(kw)).length;
+    if (matchCount > 0 && (!bestMatch || matchCount > bestMatch.count)) {
+      bestMatch = { styleId: mapping.styleId, count: matchCount };
+    }
+  }
+
+  return bestMatch?.styleId || null;
+};
+
+/**
+ * 품질 향상 레벨
+ */
+export type QualityLevel = 'off' | 'low' | 'medium' | 'high' | 'ultra';
+
+export const QUALITY_LEVEL_CONFIG: Record<QualityLevel, {
+  label: string;
+  description: string;
+  includes: ('lighting' | 'detail' | 'camera' | 'background')[];
+}> = {
+  off: {
+    label: '끄기',
+    description: '품질 향상 프롬프트 없음',
+    includes: []
+  },
+  low: {
+    label: '낮음',
+    description: '조명만 추가',
+    includes: ['lighting']
+  },
+  medium: {
+    label: '보통',
+    description: '조명 + 배경',
+    includes: ['lighting', 'background']
+  },
+  high: {
+    label: '높음',
+    description: '조명 + 디테일 + 배경',
+    includes: ['lighting', 'detail', 'background']
+  },
+  ultra: {
+    label: '최고',
+    description: '모든 품질 향상 적용',
+    includes: ['lighting', 'detail', 'camera', 'background']
+  }
+};
+
+/**
  * 캐릭터 스타일 프리셋
  * "캐릭터가 어떻게 생겼는지"
  */
@@ -207,6 +367,12 @@ export interface StyleSettings {
 
   // 추가 프롬프트
   additionalPrompt: string;
+
+  // 자유형식 스타일 프롬프트 (v3.2) - 프리셋보다 우선
+  freeformStyle?: string;
+
+  // 참조 이미지 스타일 사용 여부 (v3.2) - 스타일 미지정 시
+  useReferenceImageStyle?: boolean;
 }
 
 export const DEFAULT_STYLE_SETTINGS: StyleSettings = {
@@ -219,7 +385,9 @@ export const DEFAULT_STYLE_SETTINGS: StyleSettings = {
     singleCut: true,
     fullFrame: true
   },
-  additionalPrompt: ''
+  additionalPrompt: '',
+  freeformStyle: '',           // v3.2: 자유형식 스타일
+  useReferenceImageStyle: true // v3.2: 참조 이미지 스타일 사용
 };
 
 /**
@@ -304,6 +472,89 @@ export const getStyleReferenceImages = (settings: StyleSettings): string[] => {
   }
 
   return images;
+};
+
+// ============================================================
+// 주제 키워드 시스템 (v3.2)
+// ============================================================
+
+/**
+ * 주제 키워드 설정
+ * 콘텐츠 전체의 맥락과 톤을 결정
+ */
+export interface TopicSettings {
+  /** 필수: 주제 키워드 (예: "조선시대 역사", "우주 과학") */
+  keyword: string;
+
+  /** 선택: 상세 설명 */
+  description?: string;
+
+  /** 선택: 콘텐츠 톤 */
+  tone?: 'formal' | 'casual' | 'dramatic' | 'educational';
+
+  /** 선택: 타겟 청중 */
+  targetAudience?: string;
+}
+
+export const DEFAULT_TOPIC_SETTINGS: TopicSettings = {
+  keyword: '',
+  tone: 'educational'
+};
+
+/**
+ * 주제 키워드 기반 자동 스타일 매핑
+ */
+export const TOPIC_STYLE_MAP: { keywords: string[]; style: string }[] = [
+  {
+    keywords: ['역사', '조선', '삼국', '고려', '전쟁', '왕조'],
+    style: 'Historical painting style, period-accurate costumes and settings, traditional Korean aesthetics'
+  },
+  {
+    keywords: ['과학', '우주', '물리', '화학', '실험', '연구'],
+    style: 'Clean scientific illustration style, modern informative design, educational clarity'
+  },
+  {
+    keywords: ['자연', '동물', '환경', '생태', '숲', '바다'],
+    style: 'Nature documentary style, vibrant colors, realistic natural lighting'
+  },
+  {
+    keywords: ['기술', '미래', 'AI', '로봇', '디지털'],
+    style: 'Futuristic tech style, sleek modern design, neon accents, sci-fi aesthetic'
+  },
+  {
+    keywords: ['요리', '음식', '레시피', '맛집'],
+    style: 'Food photography style, warm appetizing colors, close-up detail'
+  },
+  {
+    keywords: ['여행', '관광', '문화', '도시'],
+    style: 'Travel documentary style, scenic wide shots, cultural authenticity'
+  },
+  {
+    keywords: ['공포', '미스터리', '스릴러', '귀신'],
+    style: 'Dark atmospheric style, horror movie lighting, suspenseful mood'
+  },
+  {
+    keywords: ['코미디', '유머', '개그', '웃긴'],
+    style: 'Bright colorful style, exaggerated expressions, comedic timing'
+  }
+];
+
+/**
+ * 주제 키워드에서 자동 스타일 생성
+ */
+export const generateTopicBasedStyle = (keyword: string): string => {
+  if (!keyword) return '';
+
+  const lowerKeyword = keyword.toLowerCase();
+
+  for (const mapping of TOPIC_STYLE_MAP) {
+    if (mapping.keywords.some(kw => lowerKeyword.includes(kw))) {
+      return mapping.style;
+    }
+  }
+
+  // 기본 폴백
+  return 'Professional cinematic style, high quality visuals';
 };
 
 // ============================================================
@@ -625,6 +876,9 @@ export interface ImageGenerationSettings {
     creativity: number; // 0-1
     consistency: number; // 0-1
   };
+
+  // 품질 향상 레벨 (스타일별 자동 품질 프롬프트)
+  qualityLevel: QualityLevel;
 }
 
 export const DEFAULT_IMAGE_GENERATION: ImageGenerationSettings = {
@@ -653,7 +907,8 @@ export const DEFAULT_IMAGE_GENERATION: ImageGenerationSettings = {
     enabled: true,
     creativity: 0.5,
     consistency: 0.8
-  }
+  },
+  qualityLevel: 'high'  // 기본값: 높음 (조명 + 디테일 + 배경)
 };
 
 
@@ -663,13 +918,21 @@ export const DEFAULT_IMAGE_GENERATION: ImageGenerationSettings = {
 
 export type ScriptMode = 'preserve' | 'rewrite' | 'expand';
 
+/**
+ * 씬 생성 모드
+ * - 'auto': AI가 시각적 맥락에 따라 씬 분할 (기존 방식, 씬당 여러 자막)
+ * - 'fixed': 문장당 1씬 = 1이미지 (신규, 빠른 장면 전환)
+ */
+export type SceneMode = 'auto' | 'fixed';
+
 export interface ProductionSettings {
   targetSceneCount: number;
   targetDuration: number;  // 초 단위
-  subtitlesPerScene: string;  // "3-8" 형태
+  subtitlesPerScene: string;  // "3-8" 형태 (auto 모드에서만 사용)
   scriptMode: ScriptMode;
   enableAudio: boolean;
   enableSubtitle: boolean;
+  sceneMode: SceneMode;  // 씬 생성 모드
 }
 
 export const DEFAULT_PRODUCTION: ProductionSettings = {
@@ -678,7 +941,8 @@ export const DEFAULT_PRODUCTION: ProductionSettings = {
   subtitlesPerScene: '3-8',
   scriptMode: 'preserve',
   enableAudio: true,
-  enableSubtitle: true
+  enableSubtitle: true,
+  sceneMode: 'auto'  // 기본값: 자동 모드 (하위 호환)
 };
 
 // ============================================================
@@ -705,6 +969,7 @@ export const DEFAULT_AUDIO: AudioSettings = {
 
 export type ResolutionPreset = '720p' | '1080p' | '1440p' | '4k' | 'custom';
 export type GpuAcceleration = 'auto' | 'gpu' | 'cpu';
+export type KenBurnsRenderer = 'auto' | 'sharp' | 'webgpu';
 
 export interface VideoOutputSettings {
   resolution: {
@@ -716,6 +981,8 @@ export interface VideoOutputSettings {
   encoding: {
     fps: 24 | 30 | 60;
     gpuAcceleration: GpuAcceleration;
+    /** Ken Burns 렌더러 타입 (auto: 자동 선택, sharp: CPU 최적화, webgpu: GPU 가속) */
+    kenBurnsRenderer: KenBurnsRenderer;
   };
 }
 
@@ -727,7 +994,8 @@ export const DEFAULT_VIDEO_OUTPUT: VideoOutputSettings = {
   },
   encoding: {
     fps: 30,
-    gpuAcceleration: 'auto'
+    gpuAcceleration: 'auto',
+    kenBurnsRenderer: 'sharp'  // Sharp 렌더러가 15x 빠름 (기본값)
   }
 };
 
@@ -773,13 +1041,16 @@ export interface ApiSettings {
   // 추가 API 키들
   openaiApiKey?: string;
   anthropicApiKey?: string;
+  // 이미지 생성 모델
+  imageModel?: string;  // Gemini 모델 ID
 }
 
 export const DEFAULT_API_SETTINGS: ApiSettings = {
   geminiApiKey: '',
   elevenLabsApiKey: '',
   openaiApiKey: '',
-  anthropicApiKey: ''
+  anthropicApiKey: '',
+  imageModel: 'gemini-2.0-flash-exp-image-generation'  // 기본: 나노바나나 프로
 };
 
 // ============================================================
@@ -788,6 +1059,9 @@ export const DEFAULT_API_SETTINGS: ApiSettings = {
 
 export interface UnifiedSettings {
   version: string;
+
+  // 주제 키워드 설정 (v3.2)
+  topic: TopicSettings;
 
   contentType: ContentTypeSettings;
   production: ProductionSettings;
@@ -813,7 +1087,8 @@ export interface UnifiedSettings {
 
 // 기본 통합 설정
 export const DEFAULT_UNIFIED_SETTINGS: UnifiedSettings = {
-  version: '3.1.0',
+  version: '3.2.0',
+  topic: DEFAULT_TOPIC_SETTINGS,  // v3.2: 주제 키워드
   contentType: {
     platform: 'youtube',
     aspectRatio: '16:9',
@@ -923,6 +1198,7 @@ export const MIGRATIONS: SettingsMigration[] = [
           targetDuration: old.target_duration ?? 0,
           subtitlesPerScene: old.subtitles_per_scene ?? '3-8',
           scriptMode: old.script_mode ?? 'preserve',
+          sceneMode: old.scene_mode ?? 'auto',  // 씬 생성 모드 기본값
           enableAudio: old.enable_audio ?? true,
           enableSubtitle: old.enable_subtitle ?? true
         },
@@ -1039,6 +1315,39 @@ export const MIGRATIONS: SettingsMigration[] = [
           styleSettings: {
             ...oldStyleSettings,
             characterStyleId
+          }
+        }
+      };
+    }
+  },
+  // v3.1 → v3.2 마이그레이션 (주제 키워드 추가)
+  {
+    fromVersion: '3.1.0',
+    toVersion: '3.2.0',
+    migrate: (old: any): UnifiedSettings => {
+      const oldImageGen = old.imageGeneration || {};
+      const oldStyleSettings = oldImageGen.styleSettings || {};
+
+      return {
+        ...old,
+        version: '3.2.0',
+
+        // 주제 설정 초기화
+        topic: {
+          keyword: '',
+          tone: 'educational'
+        },
+
+        imageGeneration: {
+          ...oldImageGen,
+          styleSettings: {
+            ...oldStyleSettings,
+            freeformStyle: oldStyleSettings.additionalPrompt || '',
+            useReferenceImageStyle: true,
+            // 캐릭터 스타일을 none으로 강제 변경 (프리셋 제거 대비)
+            characterStyleId: oldStyleSettings.characterStyleId === 'none'
+              ? 'none'
+              : (oldStyleSettings.characterStyleId === 'custom' ? 'custom' : 'none')
           }
         }
       };

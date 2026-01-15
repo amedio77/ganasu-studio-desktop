@@ -18,7 +18,7 @@ import {
 import {
   Scene, Subtitle, MotionType, TransitionType, ScriptMode,
   ImageConstraints, ScriptAnalysisResult,
-  EffectPreset, DEFAULT_EFFECT_PRESETS, MOTION_OPTIONS, TRANSITION_OPTIONS
+  EffectPreset, DEFAULT_EFFECT_PRESETS, MOTION_OPTIONS, TRANSITION_OPTIONS, MOTION_DEFAULTS
 } from './types';
 import { buildStylePrompt } from './types/settings';
 import { SettingsPanel } from './components/settings';
@@ -29,7 +29,8 @@ import {
   useProductionSettings,
   useApiSettings,
   useStyleSettings,
-  useAudioSettings
+  useAudioSettings,
+  useTopicSettings  // v3.2: 주제 키워드
 } from './contexts/SettingsContext';
 import { buildImagePromptWithSettings } from './utils/promptBuilder';
 import {
@@ -53,6 +54,16 @@ import { StyleImportModal } from './components/StyleImportModal';
 import { BatchEffectsPanel } from './components/BatchEffectsPanel';
 import { ImageLightbox } from './components/ImageLightbox';
 import { PasswordModal } from './components/PasswordModal';
+import { TranscribeResultModal } from './components/TranscribeResultModal';
+import { InputMode } from './components/layout/panels/ScriptPanel';
+import { SubtitleSplitOptions } from './types/stt';
+import {
+  groupWordsIntoSubtitles,
+  groupSubtitlesIntoScenes,
+  simplifySubtitles,
+  simplifyScenes,
+  TranscribedWord
+} from './utils/sttGrouping';
 
 // 스크립트 분석 결과 씬 타입
 type AnalysisScene = NonNullable<ScriptAnalysisResult['scenes']>[number];
@@ -100,10 +111,11 @@ export default function App() {
   const [isSaving, setIsSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
-  // === API 키 (Context에서 관리) ===
-  const { api, setGeminiApiKey, setElevenLabsApiKey } = useApiSettings();
+  // === API 키 및 모델 설정 (Context에서 관리) ===
+  const { api, setGeminiApiKey, setElevenLabsApiKey, setImageModel } = useApiSettings();
   const geminiApiKey = api.geminiApiKey || '';
   const elApiKey = api.elevenLabsApiKey || '';
+  const imageModel = api.imageModel;  // 폴백 없음 - 설정에서 반드시 지정 필요
   const [elStatus, setElStatus] = useState<'idle' | 'loading' | 'ok' | 'fail'>('idle');
 
   // === 오디오 설정 (Context에서 관리) ===
@@ -117,6 +129,18 @@ export default function App() {
   const [script, setScript] = useState('');
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null);
+
+  // === 오디오 업로드 모드 (STT) ===
+  const [inputMode, setInputMode] = useState<InputMode>('text');
+  const [uploadedAudioPath, setUploadedAudioPath] = useState<string | null>(null);
+  const [audioFileInfo, setAudioFileInfo] = useState<{ name: string; size: number; duration?: number } | null>(null);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [transcribeResult, setTranscribeResult] = useState<{
+    subtitles: Array<{ text: string; startTime: number; endTime: number }>;
+    scenes: Array<{ subtitles: Array<{ text: string; startTime: number; endTime: number }>; startTime: number; endTime: number; duration: number }>;
+  } | null>(null);
+  const [audioError, setAudioError] = useState<string | undefined>(undefined);
+  const [showTranscribeModal, setShowTranscribeModal] = useState(false);
 
   // === 스타일 설정 (Context + 레거시 호환) ===
   const {
@@ -136,6 +160,9 @@ export default function App() {
     updateConstraints,
     setAdditionalPrompt: setStyleAdditionalPrompt
   } = useStyleSettings();
+
+  // v3.2: 주제 키워드 설정
+  const { topicKeyword, setTopicKeyword } = useTopicSettings();
 
   // 스타일 프롬프트 (2-레벨 스타일 시스템에서 빌드)
   const stylePrompt = useMemo(() => {
@@ -180,6 +207,7 @@ export default function App() {
     setTargetDuration,
     setSubtitlesPerScene,
     setScriptMode,
+    setSceneMode,
     setEnableAudio,
     setEnableSubtitle
   } = useProductionSettings();
@@ -187,6 +215,7 @@ export default function App() {
   const targetDuration = production.targetDuration;
   const subtitlesPerScene = production.subtitlesPerScene;
   const scriptMode = production.scriptMode;
+  const sceneMode = production.sceneMode;  // 'auto' | 'fixed' (1문장=1씬)
   const enableAudio = production.enableAudio;
   const enableSubtitle = production.enableSubtitle;
 
@@ -347,14 +376,21 @@ export default function App() {
         vibrantColors: imageGeneration.constraints.vibrantColors || imageConstraints.vibrantColors,
       }
     };
-    const result = buildImagePromptWithSettings(visualPrompt, mergedSettings, context);
+
+    // v3.2: 주제 키워드를 context에 추가
+    const mergedContext = {
+      ...context,
+      topicKeyword: topicKeyword || undefined
+    };
+
+    const result = buildImagePromptWithSettings(visualPrompt, mergedSettings, mergedContext);
 
     // 🔍 디버그: 결과 출력
     debugBuildPromptResult(result);
     console.groupEnd();
 
     return result;
-  }, [imageGeneration, stylePrompt, additionalPrompt, imageConstraints]);
+  }, [imageGeneration, stylePrompt, additionalPrompt, imageConstraints, topicKeyword]);
 
 
   // === 제약조건 토글 ===
@@ -394,6 +430,7 @@ export default function App() {
         targetDuration,
         subtitlesPerScene,
         scriptMode,
+        sceneMode,  // 'auto' | 'fixed' (1문장=1씬=1이미지)
         stylePrompt,
       });
 
@@ -402,12 +439,15 @@ export default function App() {
       }
 
       // 분석 결과를 Scene 형식으로 변환
+      // AI가 결정한 모션/전환을 aiMotionType/aiTransitionType에 저장 (복원용)
       const newScenes: Scene[] = analysisResult.scenes.map((scene: AnalysisScene, idx: number) => ({
         id: `scene-${idx + 1}`,
         subtitles: scene.texts.map((text: string) => ({ text })),
         visualPrompt: scene.visualPrompt,
         motionType: scene.motionType as MotionType,
+        aiMotionType: scene.motionType as MotionType,  // AI 원본 저장
         transitionType: scene.transitionType as TransitionType | undefined,
+        aiTransitionType: scene.transitionType as TransitionType | undefined,  // AI 원본 저장
         status: 'pending' as const,
         selected: true,
       }));
@@ -433,6 +473,12 @@ export default function App() {
   const generateSceneImage = async (sceneId: string) => {
     const scene = scenes.find(s => s.id === sceneId);
     if (!scene) return;
+
+    // 이미지 모델 필수 검증
+    if (!imageModel) {
+      alert('이미지 생성 모델이 설정되지 않았습니다.\n설정 > API에서 모델을 선택해주세요.');
+      return;
+    }
 
     logInfo('Scene', 'Starting image generation', { sceneId });
 
@@ -461,7 +507,8 @@ export default function App() {
       const apiOptions = {
         style: stylePrompt,
         referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
-        aspectRatio: contentType.aspectRatio !== 'custom' ? contentType.aspectRatio : '16:9'
+        aspectRatio: contentType.aspectRatio !== 'custom' ? contentType.aspectRatio : '16:9',
+        model: imageModel
       };
       debugGenerateImageCall(fullPrompt, apiOptions);
 
@@ -471,6 +518,11 @@ export default function App() {
       debugGenerateImageResponse(result);
 
       if (result.success && result.imageData) {
+        // 참조 이미지 관련 경고가 있으면 로그
+        if (result.warnings && result.warnings.length > 0) {
+          logWarn('Scene', 'Image generated with warnings', { sceneId, warnings: result.warnings });
+          console.warn('⚠️ 이미지 생성 경고:', result.warnings);
+        }
         setScenes(prev => prev.map(s =>
           s.id === sceneId ? {
             ...s,
@@ -494,12 +546,60 @@ export default function App() {
 
   // === 전체 이미지 생성 (병렬 처리) ===
   const generateAllImages = async () => {
+    // 이미지 모델 필수 검증
+    if (!imageModel) {
+      alert('이미지 생성 모델이 설정되지 않았습니다.\n설정 > API에서 모델을 선택해주세요.');
+      return;
+    }
+
     // 선택된 씬 중 이미지가 없는 것들
     const pendingScenes = scenes.filter(s =>
       s.selected && (s.status === 'pending' || s.status === 'error')
     );
 
     if (pendingScenes.length === 0) return;
+
+    // ⭐ 설정 스냅샷: 배치 시작 시점의 설정 캡처 (이전 설정이 남는 버그 수정)
+    // 참조 이미지(base64)는 변경되지 않으므로 얕은 참조만 유지하여 성능 최적화
+    const settingsSnapshot = {
+      imageGeneration: {
+        ...imageGeneration,
+        style: { ...imageGeneration.style },
+        constraints: { ...imageGeneration.constraints },
+        referenceImages: imageGeneration.referenceImages,  // 얕은 참조 (큰 base64 데이터 복사 방지)
+      },
+      stylePrompt: stylePrompt,
+      additionalPrompt: additionalPrompt,
+      imageConstraints: { ...imageConstraints },
+      aspectRatio: contentType.aspectRatio !== 'custom' ? contentType.aspectRatio : '16:9',
+      imageModel: imageModel
+    };
+
+    // ⭐ 배치 일관성을 위한 공통 seed 생성
+    const batchSeed = Math.floor(Math.random() * 2147483647);
+    console.log(`🎲 배치 이미지 생성 시작: seed=${batchSeed}, 씬 개수=${pendingScenes.length}`);
+
+    // 스냅샷된 설정으로 프롬프트 빌드하는 로컬 함수
+    const buildPromptWithSnapshot = (visualPrompt: string) => {
+      const mergedSettings = {
+        ...settingsSnapshot.imageGeneration,
+        style: {
+          ...settingsSnapshot.imageGeneration.style,
+          baseStyle: settingsSnapshot.imageGeneration.style.baseStyle || settingsSnapshot.stylePrompt,
+        },
+        additionalPrompt: settingsSnapshot.imageGeneration.additionalPrompt || settingsSnapshot.additionalPrompt,
+        constraints: {
+          ...settingsSnapshot.imageGeneration.constraints,
+          singleCut: settingsSnapshot.imageGeneration.constraints.singleCut || settingsSnapshot.imageConstraints.singleCut,
+          noText: settingsSnapshot.imageGeneration.constraints.noText || settingsSnapshot.imageConstraints.noText,
+          cinematicBg: settingsSnapshot.imageGeneration.constraints.cinematicBg || settingsSnapshot.imageConstraints.cinematicBg,
+          koreanCharacters: settingsSnapshot.imageGeneration.constraints.koreanCharacters || settingsSnapshot.imageConstraints.koreanCharacters,
+          nightMood: settingsSnapshot.imageGeneration.constraints.nightMood || settingsSnapshot.imageConstraints.nightMood,
+          vibrantColors: settingsSnapshot.imageGeneration.constraints.vibrantColors || settingsSnapshot.imageConstraints.vibrantColors,
+        }
+      };
+      return buildImagePromptWithSettings(visualPrompt, mergedSettings);
+    };
 
     setIsProcessing(true);
     cancelRef.current = false;
@@ -537,11 +637,14 @@ export default function App() {
       // 청크 내 병렬 처리 (Promise.allSettled 사용)
       const results = await Promise.allSettled(
         chunk.map(async (scene) => {
-          const { prompt: fullPrompt, images: referenceImages } = buildPromptForScene(scene.visualPrompt);
+          // ⭐ 스냅샷된 설정 사용 (useCallback 클로저 우회)
+          const { prompt: fullPrompt, images: referenceImages } = buildPromptWithSnapshot(scene.visualPrompt);
           const result = await window.electronAPI.generateImage(fullPrompt, {
-            style: stylePrompt,
+            style: settingsSnapshot.stylePrompt,
             referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
-            aspectRatio: contentType.aspectRatio !== 'custom' ? contentType.aspectRatio : '16:9'
+            aspectRatio: settingsSnapshot.aspectRatio,
+            seed: batchSeed,  // ⭐ 동일 seed로 배치 일관성 향상
+            model: settingsSnapshot.imageModel
           });
           return { sceneId: scene.id, result };
         })
@@ -612,6 +715,12 @@ export default function App() {
 
   // === 전체 이미지 재생성 (기존 이미지도 모두 다시 생성) ===
   const regenerateAllImages = async () => {
+    // 이미지 모델 필수 검증
+    if (!imageModel) {
+      alert('이미지 생성 모델이 설정되지 않았습니다.\n설정 > API에서 모델을 선택해주세요.');
+      return;
+    }
+
     // 선택된 모든 씬 (이미지 유무와 관계없이)
     const targetScenes = scenes.filter(s => s.selected);
 
@@ -626,6 +735,48 @@ export default function App() {
       );
       if (!confirm) return;
     }
+
+    // ⭐ 설정 스냅샷: 재생성 시작 시점의 설정 캡처
+    // 참조 이미지(base64)는 변경되지 않으므로 얕은 참조만 유지하여 성능 최적화
+    const settingsSnapshot = {
+      imageGeneration: {
+        ...imageGeneration,
+        style: { ...imageGeneration.style },
+        constraints: { ...imageGeneration.constraints },
+        referenceImages: imageGeneration.referenceImages,  // 얕은 참조 (큰 base64 데이터 복사 방지)
+      },
+      stylePrompt: stylePrompt,
+      additionalPrompt: additionalPrompt,
+      imageConstraints: { ...imageConstraints },
+      aspectRatio: contentType.aspectRatio !== 'custom' ? contentType.aspectRatio : '16:9',
+      imageModel: imageModel
+    };
+
+    // ⭐ 배치 일관성을 위한 공통 seed 생성
+    const batchSeed = Math.floor(Math.random() * 2147483647);
+    console.log(`🎲 배치 이미지 재생성 시작: seed=${batchSeed}, 씬 개수=${targetScenes.length}`);
+
+    // 스냅샷된 설정으로 프롬프트 빌드하는 로컬 함수
+    const buildPromptWithSnapshot = (visualPrompt: string) => {
+      const mergedSettings = {
+        ...settingsSnapshot.imageGeneration,
+        style: {
+          ...settingsSnapshot.imageGeneration.style,
+          baseStyle: settingsSnapshot.imageGeneration.style.baseStyle || settingsSnapshot.stylePrompt,
+        },
+        additionalPrompt: settingsSnapshot.imageGeneration.additionalPrompt || settingsSnapshot.additionalPrompt,
+        constraints: {
+          ...settingsSnapshot.imageGeneration.constraints,
+          singleCut: settingsSnapshot.imageGeneration.constraints.singleCut || settingsSnapshot.imageConstraints.singleCut,
+          noText: settingsSnapshot.imageGeneration.constraints.noText || settingsSnapshot.imageConstraints.noText,
+          cinematicBg: settingsSnapshot.imageGeneration.constraints.cinematicBg || settingsSnapshot.imageConstraints.cinematicBg,
+          koreanCharacters: settingsSnapshot.imageGeneration.constraints.koreanCharacters || settingsSnapshot.imageConstraints.koreanCharacters,
+          nightMood: settingsSnapshot.imageGeneration.constraints.nightMood || settingsSnapshot.imageConstraints.nightMood,
+          vibrantColors: settingsSnapshot.imageGeneration.constraints.vibrantColors || settingsSnapshot.imageConstraints.vibrantColors,
+        }
+      };
+      return buildImagePromptWithSettings(visualPrompt, mergedSettings);
+    };
 
     setIsProcessing(true);
     cancelRef.current = false;
@@ -661,11 +812,14 @@ export default function App() {
       // 청크 내 병렬 처리
       const results = await Promise.allSettled(
         chunk.map(async (scene) => {
-          const { prompt: fullPrompt, images: referenceImages } = buildPromptForScene(scene.visualPrompt);
+          // ⭐ 스냅샷된 설정 사용
+          const { prompt: fullPrompt, images: referenceImages } = buildPromptWithSnapshot(scene.visualPrompt);
           const result = await window.electronAPI.generateImage(fullPrompt, {
-            style: stylePrompt,
+            style: settingsSnapshot.stylePrompt,
             referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
-            aspectRatio: contentType.aspectRatio !== 'custom' ? contentType.aspectRatio : '16:9'
+            aspectRatio: settingsSnapshot.aspectRatio,
+            seed: batchSeed,  // ⭐ 동일 seed로 배치 일관성 향상
+            model: settingsSnapshot.imageModel
           });
           return { sceneId: scene.id, result };
         })
@@ -769,6 +923,46 @@ export default function App() {
     return scenes.filter(s => s.selected && s.imageUrl).length;
   }, [scenes]);
 
+  // === aiMotionType이 없는 씬에 현재 motionType을 기본값으로 설정 (마이그레이션) ===
+  useEffect(() => {
+    const needsMigration = scenes.some(s => !s.aiMotionType);
+    if (needsMigration && scenes.length > 0) {
+      setScenes(prev => prev.map(scene => ({
+        ...scene,
+        aiMotionType: scene.aiMotionType || scene.motionType,
+        aiTransitionType: scene.aiTransitionType || scene.transitionType
+      })));
+    }
+  }, [scenes.length]); // scenes.length가 변경될 때만 체크 (무한 루프 방지)
+
+  // === AI 모션과 다른 모션을 가진 씬 수 계산 ===
+  const modifiedMotionCount = useMemo(() => {
+    return scenes.filter(s =>
+      s.aiMotionType && s.motionType !== s.aiMotionType
+    ).length;
+  }, [scenes]);
+
+  // === 모든 씬의 모션을 AI 추천으로 복원 ===
+  const restoreAllAiMotions = useCallback(() => {
+    setScenes(prev => prev.map(scene => {
+      if (scene.aiMotionType && scene.motionType !== scene.aiMotionType) {
+        const defaults = MOTION_DEFAULTS[scene.aiMotionType];
+        return {
+          ...scene,
+          motionType: scene.aiMotionType,
+          motionIntensity: defaults.intensity,
+          motionFrequency: defaults.frequency,
+          // 전환도 함께 복원
+          ...(scene.aiTransitionType && scene.transitionType !== scene.aiTransitionType
+            ? { transitionType: scene.aiTransitionType }
+            : {})
+        };
+      }
+      return scene;
+    }));
+    logInfo('App', 'All AI motions restored');
+  }, []);
+
   // === ArrayBuffer를 Base64 Data URL로 변환 ===
   const arrayBufferToDataUrl = (buffer: ArrayBuffer, mimeType: string = 'audio/mpeg'): string => {
     const bytes = new Uint8Array(buffer);
@@ -778,6 +972,141 @@ export default function App() {
     }
     return `data:${mimeType};base64,${btoa(binary)}`;
   };
+
+  // === 오디오 업로드 핸들러 ===
+  const handleAudioFileUpload = useCallback(async (file: File) => {
+    try {
+      setAudioError(undefined);
+      logInfo('App', 'Uploading audio file', { name: file.name, size: file.size });
+
+      // 파일을 ArrayBuffer로 읽기
+      const arrayBuffer = await file.arrayBuffer();
+      const buffer = new Uint8Array(arrayBuffer);
+
+      // 프로젝트 폴더에 저장
+      const result = await window.electronAPI.saveUploadedAudio(
+        Array.from(buffer),
+        file.name,
+        currentProjectId || 'temp'
+      );
+
+      if (!result.success || !result.savedPath) {
+        throw new Error(result.error || '파일 저장 실패');
+      }
+
+      setUploadedAudioPath(result.savedPath);
+      setAudioFileInfo({
+        name: file.name,
+        size: file.size,
+        duration: result.duration
+      });
+
+      logInfo('App', 'Audio file saved', { path: result.savedPath, duration: result.duration });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '파일 업로드 실패';
+      setAudioError(message);
+      logError('App', 'Audio upload failed', { error });
+    }
+  }, [currentProjectId]);
+
+  const handleAudioFileRemove = useCallback(() => {
+    setUploadedAudioPath(null);
+    setAudioFileInfo(null);
+    setTranscribeResult(null);
+    setAudioError(undefined);
+    logInfo('App', 'Audio file removed');
+  }, []);
+
+  const handleTranscribe = useCallback(async (
+    _options: { languageCode?: string },
+    splitOptions: SubtitleSplitOptions
+  ) => {
+    if (!uploadedAudioPath) {
+      setAudioError('오디오 파일이 없습니다');
+      return;
+    }
+
+    try {
+      setIsTranscribing(true);
+      setAudioError(undefined);
+      logInfo('App', 'Starting transcription', { splitOptions });
+
+      // 1. 음성 인식 API 호출 (raw words 반환)
+      const result = await window.electronAPI.transcribeAudio(uploadedAudioPath, {
+        languageCode: _options.languageCode,
+        timestampGranularity: 'word'
+      });
+
+      if (!result.success || !result.words) {
+        throw new Error(result.error || '음성 인식 실패');
+      }
+
+      // 2. 단어를 자막으로 그룹화 (client-side)
+      const words: TranscribedWord[] = result.words;
+      const subtitles = groupWordsIntoSubtitles(words, splitOptions);
+
+      // 3. 자막을 씬으로 그룹화
+      const groupedScenes = groupSubtitlesIntoScenes(subtitles, {
+        subtitlesPerScene: { min: 2, max: 4 }
+      });
+
+      // 4. 결과 저장
+      setTranscribeResult({
+        subtitles: simplifySubtitles(subtitles),
+        scenes: simplifyScenes(groupedScenes)
+      });
+
+      // 결과 모달 표시
+      setShowTranscribeModal(true);
+
+      logInfo('App', 'Transcription complete', {
+        wordCount: words.length,
+        subtitleCount: subtitles.length,
+        sceneCount: groupedScenes.length
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '음성 인식 실패';
+      setAudioError(message);
+      logError('App', 'Transcription failed', { error });
+    } finally {
+      setIsTranscribing(false);
+    }
+  }, [uploadedAudioPath]);
+
+  const handleTranscribeApply = useCallback((
+    subtitles: Array<{ text: string; startTime: number; endTime: number }>,
+    groupedScenes: Array<{ subtitles: Array<{ text: string; startTime: number; endTime: number }>; startTime: number; endTime: number; duration: number }>
+  ) => {
+    // 씬 데이터 생성
+    const newScenes: Scene[] = groupedScenes.map((group, index) => ({
+      id: `scene-${Date.now()}-${index}`,
+      subtitles: group.subtitles.map((sub, subIdx) => ({
+        text: sub.text,
+        startTime: sub.startTime,
+        endTime: sub.endTime
+      })),
+      visualPrompt: '',
+      imageUrl: undefined,
+      selected: true,
+      status: 'pending' as const,
+      motionType: 'none' as MotionType,
+      transitionType: 'crossfade' as TransitionType,
+      motionIntensity: 0.5,
+      motionFrequency: 0.5,
+      // 오디오 소스 정보 (업로드 모드)
+      audioSourcePath: uploadedAudioPath || undefined,
+      audioSourceType: 'uploaded' as const
+    }));
+
+    setScenes(newScenes);
+    setShowTranscribeModal(false);
+
+    // 스크립트 텍스트도 업데이트 (전체 자막 결합)
+    const fullScript = subtitles.map(s => s.text).join('\n');
+    setScript(fullScript);
+
+    logInfo('App', 'Transcribe result applied', { sceneCount: newScenes.length });
+  }, [uploadedAudioPath]);
 
   // === 전체 TTS 생성 (병렬 처리) ===
   const generateAllTTS = async () => {
@@ -926,6 +1255,62 @@ export default function App() {
     await generateAllTTS();
   };
 
+  // === 전체 이미지 다운로드 ===
+  const downloadAllImages = async () => {
+    // 이미지가 있는 씬만 필터링
+    const scenesWithImages = scenes.filter(s => s.selected && s.imageUrl);
+
+    if (scenesWithImages.length === 0) {
+      setProductionProgress({
+        current: 0,
+        total: 0,
+        stage: '다운로드할 이미지가 없습니다'
+      });
+      return;
+    }
+
+    // 폴더 선택 다이얼로그
+    const result = await window.electronAPI.showOpenDialog({
+      title: '이미지 저장 폴더 선택',
+      properties: ['openDirectory']
+    });
+
+    if (result.canceled || result.filePaths.length === 0) return;
+
+    const folderPath = result.filePaths[0];
+
+    setProductionProgress({
+      current: 0,
+      total: scenesWithImages.length,
+      stage: '이미지 저장 중...'
+    });
+
+    // 이미지 데이터 준비
+    const images = scenesWithImages.map((scene, index) => ({
+      data: scene.imageUrl!,
+      filename: `scene_${String(index + 1).padStart(3, '0')}.png`
+    }));
+
+    // 저장 실행
+    const downloadResult = await window.electronAPI.downloadAllImages(images, folderPath);
+
+    if (downloadResult.success) {
+      setProductionProgress({
+        current: downloadResult.savedCount,
+        total: scenesWithImages.length,
+        stage: `이미지 ${downloadResult.savedCount}개 저장 완료`
+      });
+      logInfo('App', 'Images downloaded', { count: downloadResult.savedCount, path: folderPath });
+    } else {
+      setProductionProgress({
+        current: 0,
+        total: scenesWithImages.length,
+        stage: `저장 실패: ${downloadResult.error}`
+      });
+      logError('App', 'Image download failed', { error: downloadResult.error });
+    }
+  };
+
   // === 워크플로우 스텝 ===
   const workflowSteps: WorkflowStep[] = useMemo(() => {
     const hasScript = script.trim().length > 0;
@@ -1022,29 +1407,24 @@ export default function App() {
         }))
       }));
 
-      // Python/MoviePy 환경 확인 (필수)
-      const pythonStatus = await window.electronAPI.checkPython();
-
-      if (!pythonStatus.pythonAvailable) {
-        throw new Error('Python이 설치되어 있지 않습니다. Python 3.x를 설치해주세요.');
-      }
-      if (!pythonStatus.moviepyInstalled) {
-        throw new Error('MoviePy가 설치되어 있지 않습니다. "pip install moviepy" 명령으로 설치해주세요.');
-      }
-
-      logInfo('App', 'MoviePy encoding started', {
-        pythonVersion: pythonStatus.pythonVersion
+      // FFmpeg 직접 인코딩 (고속 + 부드러운 모션)
+      // Python/MoviePy 대신 FFmpeg zoompan 필터 사용
+      // 장점: 5배 빠른 속도, 2x 업스케일 + lanczos 보간으로 부드러운 모션
+      logInfo('App', 'FFmpeg direct encoding started', {
+        sceneCount: sceneData.length,
+        resolution: `${videoOutput.resolution.width}x${videoOutput.resolution.height}`,
+        fps: videoOutput.encoding.fps
       });
 
       setProductionProgress({
         current: 0,
         total: 100,
-        stage: 'MoviePy 인코딩 중...'
+        stage: 'FFmpeg 인코딩 중...'
       });
 
-      // MoviePy용 데이터 변환 (각 자막에 오디오 포함, 강도/주파수 전달)
-      const moviePyScenes = sceneData.map(scene => {
-        // 빈 자막 필터링 먼저 수행
+      // FFmpeg용 데이터 변환
+      const ffmpegScenes = sceneData.map(scene => {
+        // 빈 자막 필터링
         const validSubtitles = scene.subtitles
           .filter(sub => sub.text?.trim())
           .map(sub => ({
@@ -1057,23 +1437,24 @@ export default function App() {
           id: scene.id,
           imageData: scene.imageData,
           motionType: scene.motionType,
-          motionIntensity: scene.motionIntensity,  // 사용자 정의 강도
-          motionFrequency: scene.motionFrequency,  // 사용자 정의 주파수
-          // 필터링된 자막으로 duration 계산 (빈 자막 제외)
-          duration: validSubtitles.reduce((sum, sub) => sum + sub.duration, 0) || 5,
+          transitionType: 'fade',  // 기본 전환 효과
+          motionIntensity: scene.motionIntensity,   // 사용자 정의 강도
+          motionFrequency: scene.motionFrequency,   // 사용자 정의 주파수
           subtitles: validSubtitles
         };
       });
 
-      const encodeResult = await window.electronAPI.encodeVideoMoviePy({
-        scenes: moviePyScenes,
+      const encodeResult = await window.electronAPI.encodeVideoDirect({
+        scenes: ffmpegScenes,
         outputPath: result.filePath,
+        enableSubtitle: true,
         resolution: {
           width: videoOutput.resolution.width,
           height: videoOutput.resolution.height
         },
         fps: videoOutput.encoding.fps,
-        gpuAcceleration: videoOutput.encoding.gpuAcceleration
+        bitrate: '8M',    // 고품질 비트레이트
+        codec: 'h264'     // 호환성 좋은 코덱
       });
 
       if (encodeResult.success) {
@@ -1113,6 +1494,41 @@ export default function App() {
     setScenes(prev => prev.map(s =>
       s.id === sceneId ? { ...s, ...updates } : s
     ));
+  };
+
+  // === visualPrompt 재생성 (자막 기반) ===
+  const regenerateVisualPromptFromSubtitles = async (sceneId: string) => {
+    const scene = scenes.find(s => s.id === sceneId);
+    if (!scene) return;
+
+    const subtitleTexts = scene.subtitles.map(s => s.text);
+    if (subtitleTexts.length === 0) {
+      console.warn('[App] No subtitles to regenerate visualPrompt from');
+      return;
+    }
+
+    const sceneIndex = scenes.findIndex(s => s.id === sceneId);
+    logInfo('App', 'Regenerating visualPrompt from subtitles', { sceneId, subtitleCount: subtitleTexts.length });
+
+    try {
+      const result = await window.electronAPI.regenerateVisualPrompt({
+        subtitles: subtitleTexts,
+        currentPrompt: scene.visualPrompt,
+        sceneIndex
+      });
+
+      if (result.success && result.visualPrompt) {
+        updateScene(sceneId, { visualPrompt: result.visualPrompt });
+        logInfo('App', 'visualPrompt regenerated successfully', {
+          sceneId,
+          newPromptLength: result.visualPrompt.length
+        });
+      } else {
+        logError('App', 'Failed to regenerate visualPrompt', { error: result.error });
+      }
+    } catch (error) {
+      logError('App', 'Error regenerating visualPrompt', { error: error instanceof Error ? error.message : String(error) });
+    }
   };
 
   // === 전체 씬 선택 ===
@@ -1419,7 +1835,13 @@ export default function App() {
       setCurrentProjectId(project.id);
       setProjectName(project.name);
       setScript(project.script || ''); // 원본 대본 복원
-      setScenes(project.scenes || []);
+      // 기존 씬에 aiMotionType이 없으면 현재 motionType을 기본값으로 설정 (마이그레이션)
+      const migratedScenes = (project.scenes || []).map(scene => ({
+        ...scene,
+        aiMotionType: scene.aiMotionType || scene.motionType,
+        aiTransitionType: scene.aiTransitionType || scene.transitionType
+      }));
+      setScenes(migratedScenes);
       // 스타일은 SettingsContext에서 관리됨 (프로젝트별 스타일 저장은 향후 구현)
       // voiceId 유효성 검사 - 15자 이상 영숫자가 아니면 기본값 사용
       const isValidVoiceId = /^[a-zA-Z0-9]{15,}$/.test(project.settings.voice);
@@ -1632,6 +2054,18 @@ export default function App() {
             enableSubtitle={enableSubtitle}
             onEnableSubtitleChange={setEnableSubtitle}
             onClose={() => setActivePanel(null)}
+            topicKeyword={topicKeyword}
+            onTopicKeywordChange={setTopicKeyword}
+            // 오디오 업로드 모드
+            inputMode={inputMode}
+            onInputModeChange={setInputMode}
+            uploadedAudioPath={uploadedAudioPath}
+            audioInfo={audioFileInfo}
+            isTranscribing={isTranscribing}
+            onFileUpload={handleAudioFileUpload}
+            onFileRemove={handleAudioFileRemove}
+            onTranscribe={handleTranscribe}
+            audioError={audioError}
           />
         )}
 
@@ -1793,12 +2227,15 @@ export default function App() {
             onGenerateTTS={generateAllTTS}
             onRegenerateAllTTS={regenerateAllTTS}
             onExportVideo={exportVideo}
+            onDownloadAllImages={downloadAllImages}
             onCancel={cancelProcessing}
             enableAudio={enableAudio}
             hasScenes={scenes.length > 0}
             showBatchEffects={showBatchEffectsPanel}
             onToggleBatchEffects={() => setShowBatchEffectsPanel(prev => !prev)}
             selectedSceneCount={selectedSceneCount}
+            modifiedMotionCount={modifiedMotionCount}
+            onRestoreAllAiMotions={restoreAllAiMotions}
           />
         </div>
 
@@ -1812,6 +2249,7 @@ export default function App() {
             onUpdateSubtitle={updateSubtitle}
             onRegenerateImage={generateSceneImage}
             onRegenerateTTS={regenerateSingleTTS}
+            onRegenerateVisualPrompt={regenerateVisualPromptFromSubtitles}
             onDeleteScene={deleteScene}
             onPlayAudio={playAudio}
             isProcessing={isProcessing}
@@ -1837,6 +2275,23 @@ export default function App() {
         onApply={(importedPrompt) => setAdditionalPrompt(importedPrompt)}
         currentStylePrompt={stylePrompt}
       />
+
+      {/* === 음성 인식 결과 모달 === */}
+      {showTranscribeModal && transcribeResult && (
+        <TranscribeResultModal
+          isOpen={showTranscribeModal}
+          subtitles={transcribeResult.subtitles}
+          scenes={transcribeResult.scenes}
+          audioInfo={audioFileInfo || undefined}
+          onClose={() => setShowTranscribeModal(false)}
+          onApply={handleTranscribeApply}
+          onReanalyze={() => {
+            setShowTranscribeModal(false);
+            // 다시 ScriptPanel의 오디오 탭으로 이동
+            setActivePanel('script');
+          }}
+        />
+      )}
 
       {/* === 이미지 라이트박스 === */}
       {lightboxSceneIndex !== null && scenes[lightboxSceneIndex]?.imageUrl && (

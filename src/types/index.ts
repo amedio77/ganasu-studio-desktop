@@ -9,6 +9,9 @@ export * from './settings';
 // 애니메이션 효과 타입 내보내기
 export * from './animation';
 
+// STT (Speech-to-Text) 타입 내보내기
+export * from './stt';
+
 // ===== 모션 타입 (14가지) =====
 
 export type MotionType =
@@ -29,6 +32,34 @@ export type TransitionType =
   | 'zoomFade'
   | 'blur'
   | 'wipeLeft' | 'wipeRight';
+
+// ===== 이미지 생성 모델 =====
+
+export type ImageModelType = 'nano-banana' | 'nano-banana-pro';
+
+export interface ImageModelOption {
+  id: ImageModelType;
+  name: string;
+  description: string;
+  modelId: string;  // 실제 Gemini API 모델 ID
+}
+
+export const IMAGE_MODEL_OPTIONS: ImageModelOption[] = [
+  {
+    id: 'nano-banana',
+    name: '나노바나나',
+    description: '빠른 생성, 기본 품질',
+    modelId: 'gemini-2.0-flash-exp'
+  },
+  {
+    id: 'nano-banana-pro',
+    name: '나노바나나 프로',
+    description: '고품질, 상세한 이미지',
+    modelId: 'gemini-2.0-flash-exp-image-generation'
+  }
+];
+
+export const DEFAULT_IMAGE_MODEL: ImageModelType = 'nano-banana-pro';
 
 // ===== 이미지 스타일 설정 =====
 
@@ -195,16 +226,24 @@ export interface Subtitle {
   audioStatus?: 'pending' | 'generating' | 'completed' | 'error';
   audioRetryCount?: number;
   audioError?: string;
+  // 업로드 오디오용 절대 타임스탬프 (선택적)
+  startTime?: number;  // 절대 시작 시간 (초)
+  endTime?: number;    // 절대 종료 시간 (초)
 }
 
 // ===== 씬 =====
+
+// 씬 생성 모드 (settings.ts에서도 정의하지만 여기서도 참조용으로 정의)
+export type SceneMode = 'auto' | 'fixed';
 
 export interface Scene {
   id: string;
   subtitles: Subtitle[];
   visualPrompt: string;
   motionType: MotionType;
+  aiMotionType?: MotionType;  // AI가 분석 시 결정한 원본 모션 (복원용)
   transitionType?: TransitionType;
+  aiTransitionType?: TransitionType;  // AI가 분석 시 결정한 원본 전환 (복원용)
   // 모션 강도/주파수 (선택적, 기본값은 모션 타입별로 다름)
   motionIntensity?: number;   // 0.01 ~ 0.5 (기본값: 모션 타입별 기본값)
   motionFrequency?: number;   // 0.1 ~ 15 (기본값: 모션 타입별 기본값)
@@ -216,6 +255,17 @@ export interface Scene {
   // 단계별 재생성 지원 필드
   imageRetryCount?: number;
   imageError?: string;
+  // 씬 통합 관리용 필드 (선택적)
+  sourceMode?: SceneMode;     // 생성 시 사용된 모드 ('auto' | 'fixed')
+  sequenceIndex?: number;     // 영상 내 순서 (0부터)
+  timeline?: {
+    startTime: number;        // 비디오 내 절대 시작 시간 (초)
+    endTime: number;          // 종료 시간
+    totalDuration: number;    // 씬 전체 길이
+  };
+  // 업로드 오디오용 필드 (선택적)
+  audioSourcePath?: string;   // 업로드된 오디오 파일 경로
+  audioSourceType?: 'tts' | 'uploaded';  // 오디오 소스 타입
 }
 
 // ===== 재생성 상태 통계 =====
@@ -245,6 +295,7 @@ export interface ImageGenResult {
   success: boolean;
   imageData?: string;
   error?: string;
+  warnings?: string[];  // 참조 이미지 로드 실패 등의 경고 메시지
 }
 
 export interface TTSResult {
@@ -335,11 +386,21 @@ export interface DirectEncodeOptions {
   scenes: Array<{
     id: string;
     imageData: string;
+    motionType?: string;      // 모션 효과: zoomIn, zoomOut, panLeft, panRight 등
+    transitionType?: string;  // 전환 효과: fade, slide, cut 등
+    motionIntensity?: number; // 모션 강도: 0.01 ~ 0.5 (기본값: 모션 타입별 기본값)
+    motionFrequency?: number; // 모션 주파수: 0.1 ~ 15 Hz (shake, pulse 등에 사용)
     subtitles: Array<{
       text: string;
-      audioData?: string;
+      audioData?: string;     // TTS용 base64 오디오
       duration: number;
+      // 업로드 오디오용 절대 타임스탬프 (선택적)
+      startTime?: number;     // 절대 시작 시간 (초)
+      endTime?: number;       // 절대 종료 시간 (초)
     }>;
+    // 업로드 오디오용 필드 (선택적)
+    audioSourcePath?: string;   // 업로드된 오디오 파일 경로
+    audioSourceType?: 'tts' | 'uploaded';  // 오디오 소스 타입
   }>;
   outputPath: string;
   enableSubtitle: boolean;
@@ -433,6 +494,19 @@ export interface StyleParseResult {
   error?: string;
 }
 
+export interface RegenerateVisualPromptRequest {
+  subtitles: string[];
+  currentPrompt?: string;
+  globalContext?: string;
+  sceneIndex?: number;
+}
+
+export interface RegenerateVisualPromptResult {
+  success: boolean;
+  visualPrompt?: string;
+  error?: string;
+}
+
 // ===== Electron API 타입 =====
 
 export interface ElectronAPI {
@@ -463,13 +537,17 @@ export interface ElectronAPI {
     targetDuration?: number;
     subtitlesPerScene?: string;
     scriptMode?: ScriptMode;
+    sceneMode?: SceneMode;  // 씬 생성 모드 ('auto' | 'fixed')
     stylePrompt?: string;
   }): Promise<ScriptAnalysisResult>;
   generateImage(prompt: string, options: {
     style?: string;
     characterRef?: string;
-    aspectRatio?: string;
+    aspectRatio?: string;  // 지원 모델: gemini-2.5-flash-image, gemini-3-pro-image-preview
+    imageSize?: '1K' | '2K' | '4K';  // gemini-3-pro-image-preview 전용 (4K 고품질)
     referenceImages?: string[];  // 참조 이미지 base64 데이터 배열
+    seed?: number;  // 배치 이미지 일관성을 위한 시드값
+    model?: string;  // 이미지 생성 모델 (Gemini 모델 ID)
   }): Promise<ImageGenResult>;
   generateTTS(text: string, voiceId: string, options?: {
     stability?: number;
@@ -483,6 +561,18 @@ export interface ElectronAPI {
   testElevenLabs(voiceId?: string): Promise<{ success: boolean; message: string }>;
   validateApiKey(type: 'gemini' | 'elevenlabs', apiKey: string): Promise<boolean>;
   parseStyle(request: StyleParseRequest): Promise<StyleParseResult>;
+  regenerateVisualPrompt(request: RegenerateVisualPromptRequest): Promise<RegenerateVisualPromptResult>;
+
+  // 음성 인식 (STT) - TranscribeOptions, TranscribeResult는 './stt'에서 re-export됨
+  transcribeAudio(audioPath: string, options?: { languageCode?: string; timestampGranularity?: 'word' | 'character'; numSpeakers?: number; tagAudioEvents?: boolean }): Promise<{
+    success: boolean;
+    text?: string;
+    words?: Array<{ text: string; start: number; end: number; type: 'word' | 'punctuation' | 'spacing'; speakerId?: string; confidence?: number }>;
+    languageCode?: string;
+    totalDuration?: number;
+    error?: string;
+  }>;
+  saveUploadedAudio(bufferData: number[], fileName: string, projectId?: string): Promise<{ success: boolean; savedPath?: string; duration?: number; error?: string }>;
 
   // 프로젝트 관리 (향후)
   createProject(name: string): Promise<unknown>;
@@ -496,6 +586,7 @@ export interface ElectronAPI {
   saveAudioToProject(projectId: string, sceneId: string, subtitleId: string, audioData: ArrayBuffer): Promise<string>;
   getProjectPath(projectId: string): Promise<string>;
   readStaticImage(relativePath: string): Promise<string | null>;
+  downloadAllImages(images: { data: string; filename: string }[], folderPath: string): Promise<{ success: boolean; savedCount: number; error?: string }>;
 
   // 스크립트 분석 이력
   loadLatestScriptAnalysis(projectId: string): Promise<StoredScriptAnalysisResult | null>;

@@ -7,6 +7,9 @@
 import { autoUpdater, UpdateCheckResult, UpdateInfo, ProgressInfo, Logger } from 'electron-updater';
 import { BrowserWindow, ipcMain, dialog } from 'electron';
 
+// Private repo용 GitHub Token 설정 (환경 변수에서 읽음)
+const GITHUB_TOKEN = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
+
 // 로깅 설정 (console 사용)
 const updateLogger: Logger = {
   info: (...args: unknown[]) => console.log('[Update]', ...args),
@@ -38,9 +41,22 @@ export class UpdateService {
   }
 
   private setupAutoUpdater() {
+    // ⚠️ 자동 업데이트 기능 비활성화
+    // TODO: GitHub repo를 public으로 전환하거나 릴리즈 생성 후 활성화
+    return;
+
     // 개발 모드에서는 업데이트 비활성화
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = true;
+
+    // Private repo 접근을 위한 GitHub Token 설정
+    autoUpdater.setFeedURL({
+      provider: 'github',
+      owner: 'amedio77',
+      repo: 'ganasu-studio-desktop',
+      private: true,
+      token: GITHUB_TOKEN
+    });
 
     autoUpdater.on('checking-for-update', () => {
       console.log('[Update] Checking for updates...');
@@ -164,37 +180,18 @@ export class UpdateService {
   }
 
   async checkForUpdates(): Promise<UpdateCheckResult | null> {
-    if (this.isDevMode) {
-      console.log('[Update] Skipping update check in dev mode');
-      // 개발 모드에서도 사용자에게 알림
-      if (this.mainWindow) {
-        dialog.showMessageBox(this.mainWindow, {
-          type: 'info',
-          title: '업데이트 확인',
-          message: '개발 모드',
-          detail: '개발 모드에서는 업데이트 확인이 비활성화됩니다.\n배포 버전에서 업데이트를 확인할 수 있습니다.',
-          buttons: ['확인']
-        });
-      }
-      return null;
+    // ⚠️ 자동 업데이트 기능 비활성화
+    console.log('[Update] Auto-update is disabled');
+    if (this.mainWindow) {
+      dialog.showMessageBox(this.mainWindow, {
+        type: 'info',
+        title: '업데이트',
+        message: '자동 업데이트 비활성화',
+        detail: '현재 자동 업데이트 기능이 비활성화되어 있습니다.\n새 버전은 GitHub에서 직접 다운로드하세요.',
+        buttons: ['확인']
+      });
     }
-
-    try {
-      return await autoUpdater.checkForUpdates();
-    } catch (error) {
-      console.error('[Update] Check failed:', error);
-      // 에러 발생 시 사용자에게 알림
-      if (this.mainWindow) {
-        dialog.showMessageBox(this.mainWindow, {
-          type: 'error',
-          title: '업데이트 확인 실패',
-          message: '업데이트를 확인할 수 없습니다',
-          detail: `오류: ${error instanceof Error ? error.message : '알 수 없는 오류'}\n\n인터넷 연결을 확인하거나 나중에 다시 시도하세요.`,
-          buttons: ['확인']
-        });
-      }
-      return null;
-    }
+    return null;
   }
 }
 

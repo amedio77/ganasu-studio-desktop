@@ -7,7 +7,7 @@
 import { useState, useEffect } from 'react';
 import {
   X, Loader2, ImageIcon, Edit3, MessageSquare, Volume2,
-  RefreshCw, Trash2, ChevronDown, ChevronUp, Move, Play
+  RefreshCw, Trash2, ChevronDown, ChevronUp, Move, Play, Sparkles
 } from 'lucide-react';
 import { Scene, Subtitle, MotionType, TransitionType, MOTION_OPTIONS, TRANSITION_OPTIONS, MOTION_DEFAULTS } from '../types';
 
@@ -19,6 +19,7 @@ export interface SceneEditorProps {
   onUpdateSubtitle: (sceneId: string, subtitleIndex: number, updates: Partial<Subtitle>) => void;
   onRegenerateImage: (sceneId: string) => void;
   onRegenerateTTS: (sceneId: string, subtitleIndex: number) => void;
+  onRegenerateVisualPrompt?: (sceneId: string) => void;  // 자막 기반 visualPrompt 재생성
   onDeleteScene: (sceneId: string) => void;
   onPlayAudio: (audioUrl: string) => void;
   isProcessing: boolean;
@@ -33,6 +34,7 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
   onUpdateSubtitle,
   onRegenerateImage,
   onRegenerateTTS,
+  onRegenerateVisualPrompt,
   onDeleteScene,
   onPlayAudio,
   isProcessing,
@@ -126,14 +128,26 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
         <div className="editor-section">
           <div className="editor-section-header">
             <h3><Edit3 size={14} /> 비주얼 프롬프트</h3>
-            {!isEditingPrompt && (
-              <button
-                className="btn btn-sm btn-ghost"
-                onClick={() => setIsEditingPrompt(true)}
-              >
-                <Edit3 size={12} /> 수정
-              </button>
-            )}
+            <div style={{ display: 'flex', gap: '4px' }}>
+              {!isEditingPrompt && onRegenerateVisualPrompt && (
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => onRegenerateVisualPrompt(scene.id)}
+                  disabled={isProcessing || scene.subtitles.length === 0}
+                  title="자막 내용을 기반으로 프롬프트 재생성"
+                >
+                  <RefreshCw size={12} /> 자막 동기화
+                </button>
+              )}
+              {!isEditingPrompt && (
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => setIsEditingPrompt(true)}
+                >
+                  <Edit3 size={12} /> 수정
+                </button>
+              )}
+            </div>
           </div>
           {isEditingPrompt ? (
             <div className="editor-prompt-edit">
@@ -237,34 +251,65 @@ export const SceneEditor: React.FC<SceneEditorProps> = ({
           <div className="editor-effects">
             <div className="effect-group">
               <label>모션</label>
-              <select
-                value={scene.motionType}
-                onChange={(e) => {
-                  const newMotion = e.target.value as MotionType;
-                  const defaults = MOTION_DEFAULTS[newMotion];
-                  // 모션 변경 시 해당 모션의 기본값으로 초기화
-                  onUpdateScene(scene.id, {
-                    motionType: newMotion,
-                    motionIntensity: defaults.intensity,
-                    motionFrequency: defaults.frequency
-                  });
-                }}
-              >
-                {MOTION_OPTIONS.map(opt => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
+              <div className="effect-control-row">
+                <select
+                  value={scene.motionType}
+                  onChange={(e) => {
+                    const newMotion = e.target.value as MotionType;
+                    const defaults = MOTION_DEFAULTS[newMotion];
+                    // 모션 변경 시 해당 모션의 기본값으로 초기화
+                    onUpdateScene(scene.id, {
+                      motionType: newMotion,
+                      motionIntensity: defaults.intensity,
+                      motionFrequency: defaults.frequency
+                    });
+                  }}
+                >
+                  {MOTION_OPTIONS.map(opt => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+                {/* AI 모션 복원 버튼 */}
+                {scene.aiMotionType && scene.motionType !== scene.aiMotionType && (
+                  <button
+                    className="btn-icon xs ai-restore"
+                    title={`AI 추천 모션으로 복원 (${scene.aiMotionType})`}
+                    onClick={() => {
+                      const defaults = MOTION_DEFAULTS[scene.aiMotionType!];
+                      onUpdateScene(scene.id, {
+                        motionType: scene.aiMotionType,
+                        motionIntensity: defaults.intensity,
+                        motionFrequency: defaults.frequency
+                      });
+                    }}
+                  >
+                    <Sparkles size={12} />
+                  </button>
+                )}
+              </div>
             </div>
             <div className="effect-group">
               <label>전환</label>
-              <select
-                value={scene.transitionType || 'cut'}
-                onChange={(e) => onUpdateScene(scene.id, { transitionType: e.target.value as TransitionType })}
-              >
-                {TRANSITION_OPTIONS.map(opt => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
+              <div className="effect-control-row">
+                <select
+                  value={scene.transitionType || 'cut'}
+                  onChange={(e) => onUpdateScene(scene.id, { transitionType: e.target.value as TransitionType })}
+                >
+                  {TRANSITION_OPTIONS.map(opt => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+                {/* AI 전환 복원 버튼 */}
+                {scene.aiTransitionType && scene.transitionType !== scene.aiTransitionType && (
+                  <button
+                    className="btn-icon xs ai-restore"
+                    title={`AI 추천 전환으로 복원 (${scene.aiTransitionType})`}
+                    onClick={() => onUpdateScene(scene.id, { transitionType: scene.aiTransitionType })}
+                  >
+                    <Sparkles size={12} />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 

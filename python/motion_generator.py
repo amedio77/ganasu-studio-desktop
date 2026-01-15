@@ -266,6 +266,12 @@ def create_ass_subtitle(subtitles, output_path, width=1920, height=1080):
     base_font_size = int(height * 0.07)  # 76px for 1080p
     margin_v = int(height * 0.05)  # 하단 여백
 
+    # ASS 스타일 설명:
+    # - PrimaryColour: &H00000000 = 검정 글씨
+    # - BackColour: &H00FFFFFF = 하얀 배경
+    # - BorderStyle: 3 = 불투명 박스 모드 (BackColour가 배경으로 사용됨)
+    # - Outline: 12 = 박스 패딩 크기
+
     header = f"""[Script Info]
 ScriptType: v4.00+
 Title: Ganasu Studio Subtitles
@@ -277,7 +283,7 @@ YCbCr Matrix: TV.709
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Malgun Gothic,{base_font_size},&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,4,0,2,50,50,{margin_v},1
+Style: Default,Malgun Gothic,{base_font_size},&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,12,0,2,50,50,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -372,151 +378,161 @@ def get_motion_params(motion_type):
     """
     import math
 
+    # ========================================================================
+    # 모션 강도 설정 (v2.0 - 부드러운 애니메이션을 위해 대폭 감소)
+    #
+    # 이전 문제: 과도한 모션 강도 (80% 줌, 100% 팬)로 인해
+    #           PIL crop() 정수 좌표 한계가 더 두드러져 떨림 발생
+    #
+    # 해결책: 모션 강도를 대폭 줄여 프레임간 좌표 변화 최소화
+    #        - 줌: 최대 15% (이전 80%)
+    #        - 팬: 최대 30% (이전 100%)
+    # ========================================================================
     params = {
-        # === 기본 줌 효과 ===
+        # === 기본 줌 효과 (부드러운 버전) ===
         'zoomIn': {
-            'start_zoom': 1.0, 'end_zoom': 1.8,
+            'start_zoom': 1.0, 'end_zoom': 1.15,  # 80% → 15%로 대폭 감소
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
             'start_pan_y': 0.5, 'end_pan_y': 0.5,
             'easing': 'linear'
         },
         'zoomOut': {
-            'start_zoom': 1.8, 'end_zoom': 1.0,
+            'start_zoom': 1.15, 'end_zoom': 1.0,  # 80% → 15%로 대폭 감소
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
             'start_pan_y': 0.5, 'end_pan_y': 0.5,
             'easing': 'linear'
         },
-        # 느린 줌 (더 영화적)
+        # 느린 줌 (더 영화적, 미세한 움직임)
         'zoomInSlow': {
-            'start_zoom': 1.0, 'end_zoom': 1.3,
+            'start_zoom': 1.0, 'end_zoom': 1.08,  # 30% → 8%로 감소
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
             'start_pan_y': 0.5, 'end_pan_y': 0.5,
             'easing': 'linear'
         },
         'zoomOutSlow': {
-            'start_zoom': 1.3, 'end_zoom': 1.0,
+            'start_zoom': 1.08, 'end_zoom': 1.0,  # 30% → 8%로 감소
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
             'start_pan_y': 0.5, 'end_pan_y': 0.5,
             'easing': 'linear'
         },
 
-        # === 팬 효과 ===
+        # === 팬 효과 (움직임 범위 대폭 축소) ===
         'panLeft': {
-            'start_zoom': 1.5, 'end_zoom': 1.5,
-            'start_pan_x': 1.0, 'end_pan_x': 0.0,
+            'start_zoom': 1.2, 'end_zoom': 1.2,   # 1.5 → 1.2 (줌 감소)
+            'start_pan_x': 0.7, 'end_pan_x': 0.3,  # 1.0→0.0을 0.7→0.3으로 (100% → 40%)
             'start_pan_y': 0.5, 'end_pan_y': 0.5,
             'easing': 'linear'
         },
         'panRight': {
-            'start_zoom': 1.5, 'end_zoom': 1.5,
-            'start_pan_x': 0.0, 'end_pan_x': 1.0,
+            'start_zoom': 1.2, 'end_zoom': 1.2,   # 1.5 → 1.2
+            'start_pan_x': 0.3, 'end_pan_x': 0.7,  # 0.0→1.0을 0.3→0.7으로
             'start_pan_y': 0.5, 'end_pan_y': 0.5,
             'easing': 'linear'
         },
         'panUp': {
-            'start_zoom': 1.5, 'end_zoom': 1.5,
+            'start_zoom': 1.2, 'end_zoom': 1.2,   # 1.5 → 1.2
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
-            'start_pan_y': 1.0, 'end_pan_y': 0.0,
+            'start_pan_y': 0.7, 'end_pan_y': 0.3,  # 1.0→0.0을 0.7→0.3으로
             'easing': 'linear'
         },
         'panDown': {
-            'start_zoom': 1.5, 'end_zoom': 1.5,
+            'start_zoom': 1.2, 'end_zoom': 1.2,   # 1.5 → 1.2
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
-            'start_pan_y': 0.0, 'end_pan_y': 1.0,
+            'start_pan_y': 0.3, 'end_pan_y': 0.7,  # 0.0→1.0을 0.3→0.7으로
             'easing': 'linear'
         },
 
-        # === Ken Burns 효과 (다큐멘터리 스타일) ===
+        # === Ken Burns 효과 (다큐멘터리 스타일, 미세하게 조정) ===
         'kenBurnsLeftUp': {
-            'start_zoom': 1.0, 'end_zoom': 1.4,
-            'start_pan_x': 0.7, 'end_pan_x': 0.3,
-            'start_pan_y': 0.7, 'end_pan_y': 0.3,
+            'start_zoom': 1.0, 'end_zoom': 1.12,   # 1.4 → 1.12 (40% → 12%)
+            'start_pan_x': 0.6, 'end_pan_x': 0.4,  # 0.7→0.3을 0.6→0.4로 (40% → 20%)
+            'start_pan_y': 0.6, 'end_pan_y': 0.4,
             'easing': 'linear'
         },
         'kenBurnsRightDown': {
-            'start_zoom': 1.0, 'end_zoom': 1.4,
-            'start_pan_x': 0.3, 'end_pan_x': 0.7,
-            'start_pan_y': 0.3, 'end_pan_y': 0.7,
+            'start_zoom': 1.0, 'end_zoom': 1.12,   # 1.4 → 1.12
+            'start_pan_x': 0.4, 'end_pan_x': 0.6,  # 0.3→0.7을 0.4→0.6으로
+            'start_pan_y': 0.4, 'end_pan_y': 0.6,
             'easing': 'linear'
         },
 
-        # === 복합 줌+팬 효과 ===
+        # === 복합 줌+팬 효과 (대폭 축소) ===
         'zoomInPanLeft': {
-            'start_zoom': 1.0, 'end_zoom': 1.8,
-            'start_pan_x': 1.0, 'end_pan_x': 0.0,
-            'start_pan_y': 0.3, 'end_pan_y': 0.7,
+            'start_zoom': 1.0, 'end_zoom': 1.15,   # 1.8 → 1.15
+            'start_pan_x': 0.65, 'end_pan_x': 0.35, # 1.0→0.0을 0.65→0.35로 (100% → 30%)
+            'start_pan_y': 0.45, 'end_pan_y': 0.55,
             'easing': 'linear'
         },
         'zoomInPanRight': {
-            'start_zoom': 1.0, 'end_zoom': 1.8,
-            'start_pan_x': 0.0, 'end_pan_x': 1.0,
-            'start_pan_y': 0.7, 'end_pan_y': 0.3,
+            'start_zoom': 1.0, 'end_zoom': 1.15,   # 1.8 → 1.15
+            'start_pan_x': 0.35, 'end_pan_x': 0.65, # 0.0→1.0을 0.35→0.65로
+            'start_pan_y': 0.55, 'end_pan_y': 0.45,
             'easing': 'linear'
         },
         'zoomOutPanLeft': {
-            'start_zoom': 1.8, 'end_zoom': 1.0,
-            'start_pan_x': 0.8, 'end_pan_x': 0.2,
-            'start_pan_y': 0.2, 'end_pan_y': 0.8,
+            'start_zoom': 1.15, 'end_zoom': 1.0,   # 1.8 → 1.15
+            'start_pan_x': 0.6, 'end_pan_x': 0.4,
+            'start_pan_y': 0.4, 'end_pan_y': 0.6,
             'easing': 'linear'
         },
         'zoomOutPanRight': {
-            'start_zoom': 1.8, 'end_zoom': 1.0,
-            'start_pan_x': 0.2, 'end_pan_x': 0.8,
-            'start_pan_y': 0.8, 'end_pan_y': 0.2,
+            'start_zoom': 1.15, 'end_zoom': 1.0,   # 1.8 → 1.15
+            'start_pan_x': 0.4, 'end_pan_x': 0.6,
+            'start_pan_y': 0.6, 'end_pan_y': 0.4,
             'easing': 'linear'
         },
 
-        # === 특수 효과 (진동/펄스) ===
+        # === 특수 효과 (진동/펄스) - 강도 감소 버전 ===
         # shake: 빠른 흔들림 효과 (긴장감, 충격)
         'shake': {
-            'start_zoom': 1.3, 'end_zoom': 1.3,
+            'start_zoom': 1.15, 'end_zoom': 1.15,  # 1.3 → 1.15
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
             'start_pan_y': 0.5, 'end_pan_y': 0.5,
             'easing': 'shake',
-            'shake_intensity': 0.03,  # 흔들림 강도 (팬 범위의 비율)
-            'shake_frequency': 8      # 초당 흔들림 횟수
+            'shake_intensity': 0.015,  # 0.03 → 0.015 (50% 감소)
+            'shake_frequency': 6       # 8 → 6 (느리게)
         },
         # pulse: 펄스 효과 (심장 박동, 강조)
         'pulse': {
-            'start_zoom': 1.2, 'end_zoom': 1.2,
+            'start_zoom': 1.1, 'end_zoom': 1.1,   # 1.2 → 1.1
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
             'start_pan_y': 0.5, 'end_pan_y': 0.5,
             'easing': 'pulse',
-            'pulse_intensity': 0.15,  # 확대 강도
-            'pulse_frequency': 2      # 초당 펄스 횟수
+            'pulse_intensity': 0.08,   # 0.15 → 0.08 (약 50% 감소)
+            'pulse_frequency': 1.5     # 2 → 1.5 (느리게)
         },
         # breathe: 호흡 효과 (평화로움, 명상)
         'breathe': {
-            'start_zoom': 1.1, 'end_zoom': 1.1,
+            'start_zoom': 1.05, 'end_zoom': 1.05,  # 1.1 → 1.05
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
             'start_pan_y': 0.5, 'end_pan_y': 0.5,
             'easing': 'breathe',
-            'breathe_intensity': 0.1,  # 확대 강도
-            'breathe_frequency': 0.3   # 초당 호흡 횟수 (느리게)
+            'breathe_intensity': 0.05,  # 0.1 → 0.05 (50% 감소)
+            'breathe_frequency': 0.25   # 0.3 → 0.25 (더 느리게)
         },
         # float: 떠다니는 효과 (꿈결, 판타지)
         'float': {
-            'start_zoom': 1.2, 'end_zoom': 1.2,
+            'start_zoom': 1.1, 'end_zoom': 1.1,   # 1.2 → 1.1
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
             'start_pan_y': 0.5, 'end_pan_y': 0.5,
             'easing': 'float',
-            'float_intensity': 0.05,   # 움직임 강도
-            'float_frequency': 0.5     # 움직임 주파수
+            'float_intensity': 0.025,   # 0.05 → 0.025 (50% 감소)
+            'float_frequency': 0.4      # 0.5 → 0.4 (느리게)
         },
         # rotate: 회전 효과 (혼란, 전환점) - 줌+팬으로 유사 구현
         'rotate': {
-            'start_zoom': 1.0, 'end_zoom': 1.5,
-            'start_pan_x': 0.3, 'end_pan_x': 0.7,
-            'start_pan_y': 0.3, 'end_pan_y': 0.7,
+            'start_zoom': 1.0, 'end_zoom': 1.15,  # 1.5 → 1.15
+            'start_pan_x': 0.4, 'end_pan_x': 0.6, # 0.3→0.7을 0.4→0.6으로
+            'start_pan_y': 0.4, 'end_pan_y': 0.6,
             'easing': 'float',
-            'float_intensity': 0.08,
-            'float_frequency': 0.8
+            'float_intensity': 0.04,    # 0.08 → 0.04 (50% 감소)
+            'float_frequency': 0.6      # 0.8 → 0.6 (느리게)
         },
         # tiltShift: 미니어처 효과 - 느린 줌으로 유사 구현
         'tiltShift': {
-            'start_zoom': 1.0, 'end_zoom': 1.6,
+            'start_zoom': 1.0, 'end_zoom': 1.15,  # 1.6 → 1.15
             'start_pan_x': 0.5, 'end_pan_x': 0.5,
-            'start_pan_y': 0.6, 'end_pan_y': 0.4,
+            'start_pan_y': 0.55, 'end_pan_y': 0.45,  # 0.6→0.4를 0.55→0.45로
             'easing': 'linear'
         },
 
@@ -570,6 +586,27 @@ def process_scenes(scenes_json, output_path, fps=30, width=1920, height=1080):
         output_ratio = width / height
         motion_params = get_motion_params(motion_type)
 
+        # ====================================================================
+        # 2x 업스케일 기법 (서브픽셀 정밀도 향상)
+        #
+        # 문제: PIL crop()은 정수 좌표만 지원하여 프레임간 1픽셀 점프 발생
+        # 해결: 이미지를 2배로 업스케일하여 좌표 정밀도를 2배로 향상
+        #       (4x는 메모리 사용량 문제로 2x 선택)
+        #
+        # 예시: 원본 1920x1080 → 업스케일 3840x2160
+        #       원본에서 0.5픽셀 이동 = 업스케일에서 1픽셀 이동 (정수)
+        # ====================================================================
+        UPSCALE_FACTOR = 2
+        upscaled_img = pil_img.resize(
+            (img_w * UPSCALE_FACTOR, img_h * UPSCALE_FACTOR),
+            Image.LANCZOS
+        )
+        upscaled_w = img_w * UPSCALE_FACTOR
+        upscaled_h = img_h * UPSCALE_FACTOR
+
+        # 원본 이미지 참조 해제 (메모리 최적화)
+        del pil_img
+
         # 사용자 정의 강도/주파수 적용 (기본값 오버라이드)
         if custom_intensity is not None:
             # 특수 효과의 경우 해당 파라미터 오버라이드
@@ -604,7 +641,19 @@ def process_scenes(scenes_json, output_path, fps=30, width=1920, height=1080):
             elif 'float_frequency' in motion_params:
                 motion_params['float_frequency'] = custom_frequency
 
-        def make_frame_for_scene(pil_img, img_w, img_h, output_ratio, motion_params, duration):
+        def make_frame_for_scene(upscaled_img, upscaled_w, upscaled_h, original_w, original_h, output_ratio, motion_params, duration, upscale_factor):
+            """
+            프레임 생성 함수 (2x 업스케일 서브픽셀 정밀도 적용)
+
+            Args:
+                upscaled_img: 2x 업스케일된 PIL 이미지
+                upscaled_w, upscaled_h: 업스케일된 이미지 크기
+                original_w, original_h: 원본 이미지 크기 (좌표 계산용)
+                output_ratio: 출력 종횡비
+                motion_params: 모션 파라미터
+                duration: 씬 지속 시간
+                upscale_factor: 업스케일 배율 (기본 2)
+            """
             import math
             def make_frame(t):
                 progress = t / duration
@@ -663,27 +712,48 @@ def process_scenes(scenes_json, output_path, fps=30, width=1920, height=1080):
                 pan_x = max(0.0, min(1.0, pan_x))
                 pan_y = max(0.0, min(1.0, pan_y))
 
-                crop_w = img_w / zoom
+                # ============================================================
+                # 업스케일 서브픽셀 정밀 crop
+                #
+                # 원본 좌표로 crop 영역을 계산한 후, 업스케일 배율을 곱하여
+                # 업스케일된 이미지에서 crop. 이를 통해 서브픽셀 정밀도 확보.
+                #
+                # 예: 원본에서 crop_x = 100.3이면
+                #     업스케일(2x)에서 crop_x = 200.6 → int(200.6) = 200
+                #     원본에서 int(100.3) = 100과 비교하면 0.6픽셀 차이 보존
+                # ============================================================
+
+                # 원본 이미지 기준으로 crop 영역 계산 (float 유지)
+                crop_w = original_w / zoom
                 crop_h = crop_w / output_ratio
-                if crop_h > img_h:
-                    crop_h = img_h / zoom
+                if crop_h > original_h:
+                    crop_h = original_h / zoom
                     crop_w = crop_h * output_ratio
 
-                max_x = img_w - crop_w
-                max_y = img_h - crop_h
+                max_x = original_w - crop_w
+                max_y = original_h - crop_h
                 crop_x = max_x * pan_x
                 crop_y = max_y * pan_y
 
-                cropped = pil_img.crop((
-                    int(crop_x), int(crop_y),
-                    int(crop_x + crop_w), int(crop_y + crop_h)
+                # 업스케일 좌표로 변환 (서브픽셀 정밀도 확보)
+                up_crop_x = crop_x * upscale_factor
+                up_crop_y = crop_y * upscale_factor
+                up_crop_w = crop_w * upscale_factor
+                up_crop_h = crop_h * upscale_factor
+
+                # 업스케일된 이미지에서 crop
+                cropped = upscaled_img.crop((
+                    int(up_crop_x), int(up_crop_y),
+                    int(up_crop_x + up_crop_w), int(up_crop_y + up_crop_h)
                 ))
+
+                # 최종 출력 크기로 리사이즈 (LANCZOS로 고품질 다운스케일)
                 resized = cropped.resize((width, height), Image.LANCZOS)
                 return np.array(resized)
             return make_frame
 
         clip = VideoClip(
-            make_frame_for_scene(pil_img, img_w, img_h, output_ratio, motion_params, duration),
+            make_frame_for_scene(upscaled_img, upscaled_w, upscaled_h, img_w, img_h, output_ratio, motion_params, duration, UPSCALE_FACTOR),
             duration=duration
         )
         clip = clip.with_fps(fps)

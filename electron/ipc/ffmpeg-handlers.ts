@@ -10,6 +10,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from '
 import { tmpdir } from 'os';
 import { FFmpegService, EncodeOptions as FFmpegEncodeOptions, ImageInput, AudioSegment, SubtitleInput } from '../services/FFmpegService';
 import { logInfo, logError, logWarn, logDebug } from '../utils/logger';
+import { getAudioDurationFromFile, AUDIO_CONSTANTS } from '../utils/audioUtils';
 
 // ==================== 다이나믹 모션 패턴 시스템 ====================
 
@@ -47,12 +48,17 @@ const DYNAMIC_MOTION_PATTERN = [
 /**
  * 씬 인덱스 기반 다이나믹 모션 타입 반환
  *
- * 중요: AI가 설정한 motionType을 무시하고 항상 패턴 사용
- * (AI가 kenBurns 등 과격한 효과를 남발하는 문제 방지)
+ * 우선순위:
+ * 1. 사용자가 UI에서 직접 설정한 motionType 사용
+ * 2. 설정 없으면 씬 인덱스 기반 패턴 자동 할당
  */
-function getDynamicMotionType(sceneIndex: number, _explicitMotionType?: string): string {
-  // AI 설정 무시 - 항상 패턴 기반 자동 할당
-  // 사용자가 UI에서 직접 설정한 경우에만 해당 값 사용하도록 개선 필요
+function getDynamicMotionType(sceneIndex: number, explicitMotionType?: string): string {
+  // 사용자가 명시적으로 설정한 모션 타입이 있으면 그대로 사용
+  if (explicitMotionType && explicitMotionType !== 'auto') {
+    return explicitMotionType;
+  }
+
+  // 설정 없으면 패턴 기반 자동 할당
   const patternIndex = sceneIndex % DYNAMIC_MOTION_PATTERN.length;
   return DYNAMIC_MOTION_PATTERN[patternIndex];
 }
@@ -124,13 +130,21 @@ interface DirectSceneData {
   imageData: string;        // base64 data URL
   motionType?: string;      // 모션 효과: zoomIn, zoomOut, panLeft, panRight 등
   transitionType?: string;  // 전환 효과: fade, slide, cut 등
+  motionIntensity?: number; // 모션 강도: 0.01 ~ 0.5 (기본값: 모션 타입별 기본값)
+  motionFrequency?: number; // 모션 주파수: 0.1 ~ 15 Hz (shake, pulse 등에 사용)
   subtitles: DirectSubtitleData[];
+  // 업로드 오디오용 필드 (선택적)
+  audioSourcePath?: string;   // 업로드된 오디오 파일 경로
+  audioSourceType?: 'tts' | 'uploaded';  // 오디오 소스 타입
 }
 
 interface DirectSubtitleData {
   text: string;
-  audioData?: string;       // base64 data URL
+  audioData?: string;       // base64 data URL (TTS용)
   duration: number;
+  // 업로드 오디오용 절대 타임스탬프 (선택적)
+  startTime?: number;       // 절대 시작 시간 (초)
+  endTime?: number;         // 절대 종료 시간 (초)
 }
 
 // ==================== FFmpeg Handlers 등록 ====================
@@ -363,46 +377,142 @@ export function registerFFmpegHandlers(
         images.push({
           path: imagePath,
           duration: sceneDuration,
-          motionType: dynamicMotion  // 다이나믹 패턴 기반 모션
+          motionType: dynamicMotion,  // 다이나믹 패턴 기반 모션
+          motionIntensity: scene.motionIntensity,  // 사용자 정의 강도
+          motionFrequency: scene.motionFrequency   // 사용자 정의 주파수
         });
 
         // 자막 및 오디오 처리
         let subtitleStartTime = currentTime;
+        let actualSceneDuration = 0;  // 실제 씬 길이 (조정된 값 합계)
 
-        for (let j = 0; j < scene.subtitles.length; j++) {
-          const subtitle = scene.subtitles[j];
-          const subtitleDuration = subtitle.duration || 3;
+        // ========== 업로드 오디오 모드 vs TTS 모드 분기 ==========
+        if (scene.audioSourceType === 'uploaded' && scene.audioSourcePath) {
+          // ========== 업로드 오디오 모드 ==========
+          // 전체 오디오 파일 1개, 절대 타임스탬프 사용
 
-          // 자막 추가
-          if (enableSubtitle && subtitle.text) {
-            subtitles.push({
-              text: subtitle.text,
-              startTime: subtitleStartTime,
-              endTime: subtitleStartTime + subtitleDuration
+          // 오디오 파일 존재 확인
+          if (!existsSync(scene.audioSourcePath)) {
+            logWarn('FFmpeg', 'Uploaded audio file not found', {
+              sceneIndex: i,
+              path: scene.audioSourcePath
             });
-          }
+          } else {
+            // 씬의 첫 자막 시작 ~ 마지막 자막 끝 구간
+            const firstSubtitle = scene.subtitles[0];
+            const lastSubtitle = scene.subtitles[scene.subtitles.length - 1];
+            const sceneStartInAudio = firstSubtitle?.startTime ?? 0;
+            const sceneEndInAudio = lastSubtitle?.endTime ?? (lastSubtitle?.startTime ?? 0) + (lastSubtitle?.duration ?? 0);
+            const sceneDurationFromAudio = sceneEndInAudio - sceneStartInAudio;
 
-          // 오디오 저장 및 추가
-          if (subtitle.audioData) {
-            const audioBuffer = Buffer.from(
-              subtitle.audioData.replace(/^data:audio\/\w+;base64,/, ''),
-              'base64'
-            );
-            const audioPath = join(tempDir, `audio_${i}_${j}.mp3`);
-            writeFileSync(audioPath, audioBuffer);
-            tempFiles.push(audioPath);
+            logInfo('FFmpeg', 'Processing uploaded audio scene', {
+              sceneIndex: i,
+              audioPath: scene.audioSourcePath,
+              audioStart: sceneStartInAudio.toFixed(2),
+              audioEnd: sceneEndInAudio.toFixed(2),
+              duration: sceneDurationFromAudio.toFixed(2)
+            });
 
+            // 오디오 세그먼트 추가 (씬 단위, sourceOffset으로 원본 위치 지정)
             audioSegments.push({
-              path: audioPath,
-              startTime: subtitleStartTime,
-              duration: subtitleDuration
+              path: scene.audioSourcePath,
+              startTime: currentTime,  // 비디오 타임라인 상 위치
+              duration: sceneDurationFromAudio,
+              sourceOffset: sceneStartInAudio  // 원본 오디오 내 시작 지점
             });
-          }
 
-          subtitleStartTime += subtitleDuration;
+            // 자막 추가 (절대 타임스탬프 → 비디오 타임라인으로 변환)
+            for (const subtitle of scene.subtitles) {
+              if (enableSubtitle && subtitle.text) {
+                const subStartInAudio = subtitle.startTime ?? 0;
+                const subEndInAudio = subtitle.endTime ?? (subStartInAudio + (subtitle.duration ?? 3));
+
+                // 오디오 내 위치를 비디오 타임라인으로 변환
+                const videoStartTime = currentTime + (subStartInAudio - sceneStartInAudio);
+                const videoEndTime = currentTime + (subEndInAudio - sceneStartInAudio);
+
+                subtitles.push({
+                  text: subtitle.text,
+                  startTime: videoStartTime,
+                  endTime: videoEndTime
+                });
+              }
+            }
+
+            actualSceneDuration = sceneDurationFromAudio;
+          }
+        } else {
+          // ========== TTS 오디오 모드 (기존) ==========
+          // 자막별 개별 오디오 파일, 누적 duration 사용
+
+          for (let j = 0; j < scene.subtitles.length; j++) {
+            const subtitle = scene.subtitles[j];
+            const originalDuration = subtitle.duration || AUDIO_CONSTANTS.DEFAULT_SUBTITLE_DURATION;
+            let finalDuration = originalDuration;
+
+            // 1. 오디오 먼저 처리하여 실제 길이 측정
+            if (subtitle.audioData) {
+              const audioBuffer = Buffer.from(
+                subtitle.audioData.replace(/^data:audio\/\w+;base64,/, ''),
+                'base64'
+              );
+              const audioPath = join(tempDir, `audio_${i}_${j}.mp3`);
+              writeFileSync(audioPath, audioBuffer);
+              tempFiles.push(audioPath);
+
+              // FFprobe로 실제 오디오 길이 측정
+              const actualAudioDuration = getAudioDurationFromFile(audioPath);
+
+              if (actualAudioDuration > 0) {
+                const diff = Math.abs(originalDuration - actualAudioDuration);
+
+                if (diff > AUDIO_CONSTANTS.SYNC_TOLERANCE_SEC) {
+                  logWarn('FFmpeg', 'Audio duration mismatch - adjusting', {
+                    sceneIndex: i,
+                    subtitleIndex: j,
+                    original: originalDuration.toFixed(2),
+                    actual: actualAudioDuration.toFixed(2),
+                    diff: diff.toFixed(2)
+                  });
+                }
+
+                // 오디오가 잘리지 않도록 실제 길이 사용
+                finalDuration = Math.max(originalDuration, actualAudioDuration);
+              }
+
+              audioSegments.push({
+                path: audioPath,
+                startTime: subtitleStartTime,
+                duration: finalDuration
+              });
+            }
+
+            // 2. 자막 추가 (조정된 duration 사용)
+            if (enableSubtitle && subtitle.text) {
+              subtitles.push({
+                text: subtitle.text,
+                startTime: subtitleStartTime,
+                endTime: subtitleStartTime + finalDuration
+              });
+            }
+
+            subtitleStartTime += finalDuration;
+            actualSceneDuration += finalDuration;
+          }
         }
 
-        currentTime += sceneDuration;
+        // 씬 duration 업데이트 (실제 오디오 길이 반영)
+        if (actualSceneDuration > 0 && actualSceneDuration !== sceneDuration) {
+          logDebug('FFmpeg', 'Scene duration adjusted', {
+            sceneIndex: i,
+            original: sceneDuration.toFixed(2),
+            adjusted: actualSceneDuration.toFixed(2)
+          });
+          // 이미지 duration도 업데이트
+          images[images.length - 1].duration = actualSceneDuration;
+        }
+
+        currentTime += actualSceneDuration > 0 ? actualSceneDuration : sceneDuration;
       }
 
       if (images.length === 0) {
@@ -521,6 +631,55 @@ export function registerFFmpegHandlers(
       };
     } catch (error) {
       return { available: false };
+    }
+  });
+
+  // ==================== Ken Burns 렌더러 관리 ====================
+
+  /**
+   * 사용 가능한 Ken Burns 렌더러 목록 조회
+   */
+  ipcMain.handle('kenburns:get-available-renderers', async () => {
+    try {
+      const renderers = await ffmpegService.getAvailableRenderers();
+      logInfo('FFmpeg', 'Ken Burns renderers queried', {
+        count: renderers.length,
+        available: renderers.filter(r => r.available).map(r => r.type)
+      });
+      return { success: true, renderers };
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('FFmpeg', 'Failed to get Ken Burns renderers', { error: errorMsg });
+      return { success: false, error: errorMsg };
+    }
+  });
+
+  /**
+   * Ken Burns 렌더러 타입 설정
+   */
+  ipcMain.handle('kenburns:set-renderer', async (_, type: 'auto' | 'sharp' | 'webgpu') => {
+    try {
+      ffmpegService.setKenBurnsRenderer(type);
+      logInfo('FFmpeg', 'Ken Burns renderer set', { type });
+      return { success: true, type };
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('FFmpeg', 'Failed to set Ken Burns renderer', { error: errorMsg });
+      return { success: false, error: errorMsg };
+    }
+  });
+
+  /**
+   * 현재 Ken Burns 렌더러 타입 조회
+   */
+  ipcMain.handle('kenburns:get-renderer', async () => {
+    try {
+      const type = ffmpegService.getKenBurnsRenderer();
+      return { success: true, type };
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('FFmpeg', 'Failed to get Ken Burns renderer', { error: errorMsg });
+      return { success: false, error: errorMsg };
     }
   });
 }

@@ -8,7 +8,7 @@
  */
 
 import React from 'react';
-import { X, Settings, Cpu, Headphones, Zap, Loader2 } from 'lucide-react';
+import { X, Settings, Cpu, Headphones, Zap, Loader2, Image } from 'lucide-react';
 
 interface SettingsPanel2Props {
   // 제작 설정
@@ -29,6 +29,10 @@ interface SettingsPanel2Props {
   elStatus: 'idle' | 'loading' | 'ok' | 'fail';
   onCheckConnection: () => void;
 
+  // 이미지 생성 모델
+  imageModel: string;
+  onImageModelChange: (model: string) => void;
+
   onClose: () => void;
 }
 
@@ -38,6 +42,12 @@ const VOICE_OPTIONS = [
   { id: 'ZF6FPAbjXT4488VcRRnw', name: '이준혁 (남성)' },
   { id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam (영어 남성)' },
   { id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel (영어 여성)' },
+];
+
+// 이미지 생성 모델 목록
+const IMAGE_MODEL_OPTIONS = [
+  { id: 'gemini-2.0-flash-exp', name: '나노바나나', description: '빠른 생성' },
+  { id: 'gemini-2.0-flash-exp-image-generation', name: '나노바나나 프로', description: '고품질' },
 ];
 
 export const SettingsPanel2: React.FC<SettingsPanel2Props> = ({
@@ -55,6 +65,8 @@ export const SettingsPanel2: React.FC<SettingsPanel2Props> = ({
   onVoiceIdChange,
   elStatus,
   onCheckConnection,
+  imageModel,
+  onImageModelChange,
   onClose
 }) => {
   return (
@@ -137,6 +149,25 @@ export const SettingsPanel2: React.FC<SettingsPanel2Props> = ({
                 <Zap size={12} />
               </div>
             )}
+          </div>
+
+          {/* 이미지 생성 모델 선택 */}
+          <div className="setting-item" style={{ marginTop: '8px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Image size={14} />
+              이미지 모델
+            </label>
+            <select
+              value={imageModel}
+              onChange={(e) => onImageModelChange(e.target.value)}
+              className="select-sm"
+            >
+              {IMAGE_MODEL_OPTIONS.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name} ({model.description})
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* ElevenLabs API */}

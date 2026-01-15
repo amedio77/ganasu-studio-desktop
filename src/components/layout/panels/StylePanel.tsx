@@ -8,14 +8,21 @@
  */
 
 import React from 'react';
-import { X, Palette, Check } from 'lucide-react';
-import { useStyleSettings } from '../../../contexts/SettingsContext';
+import { X, Palette, Check, Cpu } from 'lucide-react';
+import { useStyleSettings, useApiSettings } from '../../../contexts/SettingsContext';
 import {
   GLOBAL_STYLE_PRESETS,
   CHARACTER_STYLE_PRESETS,
   GlobalStyleId,
   CharacterStyleId
 } from '../../../types/settings';
+
+// 이미지 생성 모델 목록
+// 참고: https://ai.google.dev/gemini-api/docs/image-generation
+const IMAGE_MODELS = [
+  { id: 'gemini-3-pro-image-preview', label: 'Nano Banana Pro', desc: '고품질 4K (권장)' },
+  { id: 'gemini-2.5-flash-image', label: 'Nano Banana', desc: '빠른 생성' }
+] as const;
 
 interface StylePanelProps {
   onClose: () => void;
@@ -34,6 +41,8 @@ export const StylePanel: React.FC<StylePanelProps> = ({ onClose }) => {
     setCharacterStyle,
     selectCustomCharacter
   } = useStyleSettings();
+
+  const { api, setImageModel } = useApiSettings();
 
   // 현재 선택된 전체 스타일 확인
   const isGlobalStyleSelected = (id: string, isCustom: boolean = false) => {
@@ -132,6 +141,33 @@ export const StylePanel: React.FC<StylePanelProps> = ({ onClose }) => {
               </button>
             ))}
           </div>
+        </div>
+
+        {/* 이미지 생성 모델 선택 */}
+        <div className="panel-section">
+          <label className="section-label">
+            <Cpu size={14} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+            이미지 생성 모델
+          </label>
+          <div className="style-grid-2level">
+            {IMAGE_MODELS.map((model) => (
+              <button
+                key={model.id}
+                className={`style-chip-2level ${api.imageModel === model.id ? 'active' : ''}`}
+                onClick={() => setImageModel(model.id)}
+                title={model.desc}
+              >
+                <span className="style-icon">🖼️</span>
+                <span className="style-name">{model.label}</span>
+                {api.imageModel === model.id && <Check size={12} className="check-icon" />}
+              </button>
+            ))}
+          </div>
+          {!api.imageModel && (
+            <p className="section-hint" style={{ color: '#f59e0b', marginTop: '8px' }}>
+              ⚠️ 모델을 선택해주세요
+            </p>
+          )}
         </div>
 
         {/* 도움말 */}

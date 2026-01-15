@@ -89,6 +89,7 @@ export const mockElectronAPI: ElectronAPI = {
     targetDuration?: number;
     subtitlesPerScene?: string;
     scriptMode?: ScriptMode;
+    sceneMode?: 'auto' | 'fixed';  // 씬 생성 모드 (1문장=1씬)
     stylePrompt?: string;
   }): Promise<ScriptAnalysisResult> {
     const { gemini: apiKey } = getApiKeys();
@@ -213,8 +214,12 @@ ${scriptModeGuide}
 
   async generateImage(prompt: string, options?: {
     style?: string;
+    aspectRatio?: string;  // 지원 모델: gemini-2.5-flash-image, gemini-3-pro-image-preview
+    imageSize?: '1K' | '2K' | '4K';  // gemini-3-pro-image-preview 전용 (4K 고품질)
     referenceImages?: string[];
     maxRetries?: number;
+    seed?: number;  // 배치 이미지 일관성을 위한 시드값
+    model?: string;  // 이미지 생성 모델 (Gemini 모델 ID)
   }) {
     const { gemini: apiKey } = getApiKeys();
 
@@ -273,18 +278,43 @@ ${scriptModeGuide}
       parts.push({ text: fullPrompt });
     }
 
+    // 모델 필수 검증 (폴백 없음)
+    const modelId = options?.model;
+    if (!modelId) {
+      return { success: false, error: '이미지 생성 모델이 지정되지 않았습니다. 설정에서 모델을 선택해주세요.' };
+    }
+
+    // 새로운 이미지 생성 모델 (gemini-2.5-flash-image, gemini-3-pro-image-preview)은
+    // aspectRatio와 imageSize를 지원함
+    const MODELS_WITH_IMAGE_CONFIG = ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview'];
+    const supportsImageConfig = MODELS_WITH_IMAGE_CONFIG.includes(modelId);
+
+    // imageConfig 구성 (지원 모델에만 적용)
+    const imageConfig: Record<string, string> = {};
+    if (supportsImageConfig) {
+      imageConfig.aspectRatio = options?.aspectRatio || '16:9';
+      if (modelId === 'gemini-3-pro-image-preview' && options?.imageSize) {
+        imageConfig.imageSize = options.imageSize;
+      }
+    }
+
+    console.log('[Web Mock] Image generation config:', { modelId, supportsImageConfig, imageConfig });
+
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
         // Gemini 이미지 생성 API 호출
         const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent?key=${apiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${apiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               contents: [{ parts }],
               generationConfig: {
-                responseModalities: ['TEXT', 'IMAGE']
+                responseModalities: ['TEXT', 'IMAGE'],
+                ...(options?.seed !== undefined && { seed: options.seed }),
+                // 새 모델(gemini-2.5-flash-image, gemini-3-pro-image-preview)에만 imageConfig 적용
+                ...(supportsImageConfig && Object.keys(imageConfig).length > 0 && { imageConfig })
               }
             })
           }
@@ -597,6 +627,75 @@ JSON 형식으로 출력: { name, globalStyle: {base, additionalPrompt}, charact
     }
   },
 
+  async regenerateVisualPrompt(request: { subtitles: string[]; currentPrompt?: string; globalContext?: string; sceneIndex?: number }) {
+    console.log('[Web Mock] Regenerating visualPrompt from subtitles...');
+
+    const { gemini: apiKey } = getApiKeys();
+    if (!apiKey) {
+      return { success: false, error: 'Gemini API key not configured' };
+    }
+
+    if (!request.subtitles || request.subtitles.length === 0) {
+      return { success: false, error: '자막이 없습니다.' };
+    }
+
+    try {
+      const subtitleText = request.subtitles.join('\n');
+      const contextInfo = request.globalContext ? `\n\n전체 스토리 컨텍스트: ${request.globalContext}` : '';
+      const currentPromptInfo = request.currentPrompt ? `\n\n현재 visualPrompt (참고용): ${request.currentPrompt}` : '';
+
+      const prompt = `당신은 영상 제작을 위한 시각 프롬프트 생성 전문가입니다.
+
+다음 자막 내용을 기반으로 이 씬의 시각적 묘사(visualPrompt)를 생성해주세요.
+${contextInfo}
+${currentPromptInfo}
+
+## 자막 내용
+${subtitleText}
+
+## 규칙
+1. 영어로 작성
+2. "full 16:9 edge-to-edge background" 형식 사용
+3. 자막 내용을 시각적으로 표현할 수 있는 장면 묘사
+4. 구체적인 배경, 인물 배치, 조명, 분위기 포함
+5. 100-200 단어 이내로 간결하게
+6. 텍스트나 자막 자체를 이미지에 포함하지 않음
+
+## 출력
+visualPrompt만 출력하세요. 다른 설명이나 마크다운 없이 순수 프롬프트 텍스트만.`;
+
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }]
+          })
+        }
+      );
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error?.message || 'API request failed');
+      }
+
+      const data = await response.json();
+      const visualPrompt = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+
+      if (!visualPrompt) {
+        return { success: false, error: 'visualPrompt 생성 실패' };
+      }
+
+      return { success: true, visualPrompt };
+
+    } catch (error: unknown) {
+      console.error('[Web Mock] visualPrompt regeneration failed:', error);
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      return { success: false, error: message };
+    }
+  },
+
   // === 프로젝트 관리 (localStorage) ===
   async createProject(name: string) {
     const id = `project_${Date.now()}`;
@@ -703,6 +802,20 @@ JSON 형식으로 출력: { name, globalStyle: {base, additionalPrompt}, charact
       console.error('[Mock] Failed to read static image:', relativePath, error);
       return null;
     }
+  },
+
+  async downloadAllImages(images: { data: string; filename: string }[], folderPath: string): Promise<{ success: boolean; savedCount: number; error?: string }> {
+    // 웹 환경에서는 개별 다운로드로 폴백
+    console.log('[Mock] downloadAllImages - would save to:', folderPath);
+    for (const image of images) {
+      const link = document.createElement('a');
+      link.href = image.data;
+      link.download = image.filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+    return { success: true, savedCount: images.length };
   },
 
   // === 스크립트 분석 이력 (모의) ===
@@ -886,6 +999,38 @@ JSON 형식으로 출력: { name, globalStyle: {base, additionalPrompt}, charact
 
   async authExit() {
     console.log('[Mock] App exit requested');
+  },
+
+  // === 음성 인식 (STT) Mock ===
+  async transcribeAudio(audioPath: string, options?: { languageCode?: string; timestampGranularity?: 'word' | 'character' }) {
+    console.log('[Mock] Transcribe audio', { audioPath, options });
+    // Mock response with sample words
+    return {
+      success: true,
+      text: '안녕하세요. 이것은 테스트 음성입니다.',
+      words: [
+        { text: '안녕하세요', start: 0.0, end: 0.8, type: 'word' as const },
+        { text: '.', start: 0.8, end: 0.9, type: 'punctuation' as const },
+        { text: ' ', start: 0.9, end: 1.0, type: 'spacing' as const },
+        { text: '이것은', start: 1.0, end: 1.5, type: 'word' as const },
+        { text: ' ', start: 1.5, end: 1.6, type: 'spacing' as const },
+        { text: '테스트', start: 1.6, end: 2.2, type: 'word' as const },
+        { text: ' ', start: 2.2, end: 2.3, type: 'spacing' as const },
+        { text: '음성입니다', start: 2.3, end: 3.0, type: 'word' as const },
+        { text: '.', start: 3.0, end: 3.1, type: 'punctuation' as const },
+      ],
+      languageCode: options?.languageCode || 'ko',
+      totalDuration: 3.1,
+    };
+  },
+
+  async saveUploadedAudio(bufferData: number[], fileName: string, projectId?: string) {
+    console.log('[Mock] Save uploaded audio', { fileSize: bufferData.length, fileName, projectId });
+    return {
+      success: true,
+      savedPath: `/mock/audio/${fileName}`,
+      duration: 30.0, // Mock duration
+    };
   },
 };
 

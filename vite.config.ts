@@ -18,7 +18,12 @@ export default defineConfig({
           build: {
             outDir: 'dist-electron',
             rollupOptions: {
-              external: ['electron', 'fluent-ffmpeg', '@ffmpeg-installer/ffmpeg']
+              external: [
+                'electron',
+                'fluent-ffmpeg',
+                '@ffmpeg-installer/ffmpeg',
+                'sharp'
+              ]
             }
           }
         }

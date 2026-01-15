@@ -12,18 +12,28 @@ import { ProjectService, ScriptAnalysisResult as ProjectScriptAnalysisResult } f
 import * as path from 'path';
 import * as fs from 'fs';
 import { logInfo, logError, logWarn, logDebug } from '../utils/logger';
+import { getAudioDuration, getAudioDurationFromFile, estimateDurationFromSize } from '../utils/audioUtils';
+import { createMultipartBody, generateBoundary, getFileSize, formatFileSize } from '../utils/multipartUtils';
 
 // ==================== 타입 정의 ====================
 
 export type ScriptMode = 'preserve' | 'regenerate';
 
+/**
+ * 씬 생성 모드
+ * - 'auto': AI가 시각적 맥락에 따라 씬 분할 (기존 방식, 씬당 여러 자막)
+ * - 'fixed': 문장당 1씬 = 1이미지 (신규, 빠른 장면 전환)
+ */
+export type SceneMode = 'auto' | 'fixed';
+
 export interface ScriptAnalysisOptions {
   projectId?: string;         // 프로젝트 ID (결과 저장용)
   targetSceneCount?: number;  // 목표 씬 개수 (0이면 자동)
   targetDuration?: number;    // 목표 영상 길이 (분, 0이면 자동)
-  subtitlesPerScene?: string; // 씬당 자막 개수 범위 (예: "3-20")
+  subtitlesPerScene?: string; // 씬당 자막 개수 범위 (예: "3-20") - auto 모드에서만 사용
   scriptMode?: ScriptMode;    // 원문 보존 또는 재생성
   stylePrompt?: string;       // 스타일 프롬프트
+  sceneMode?: SceneMode;      // 씬 생성 모드 ('auto' | 'fixed')
 }
 
 export interface ScriptAnalysisResult {
@@ -44,15 +54,19 @@ interface ImageGenOptions {
   style?: string;
   characterRef?: string;
   characterDescription?: string;
-  aspectRatio?: string;
+  aspectRatio?: string;  // 지원 모델: gemini-2.5-flash-image, gemini-3-pro-image-preview
+  imageSize?: '1K' | '2K' | '4K';  // gemini-3-pro-image-preview 전용
   maxRetries?: number;
   referenceImages?: string[];  // 다중 참조 이미지 지원 (base64 data URLs)
+  seed?: number;  // 배치 이미지 일관성을 위한 시드값
+  model?: string;  // 이미지 생성 모델 (Gemini 모델 ID)
 }
 
 interface ImageGenResult {
   success: boolean;
   imageData?: string;
   error?: string;
+  warnings?: string[];  // 참조 이미지 로드 실패 등의 경고 메시지
 }
 
 interface TTSOptions {
@@ -456,8 +470,15 @@ export function registerApiHandlers(ipcMain: IpcMain, store: Store): void {
         targetDuration = 0,
         subtitlesPerScene = '3-20',
         scriptMode = 'preserve',
-        stylePrompt = ''
+        stylePrompt = '',
+        sceneMode = 'auto'  // 씬 생성 모드 ('auto' | 'fixed')
       } = options;
+
+      // 고정 모드일 경우 별도 처리
+      if (sceneMode === 'fixed') {
+        logInfo('API', 'Fixed scene mode: processing sentence-by-sentence', { scriptLength: script.length });
+        return await handleFixedModeAnalysis(script, options, store, projectId);
+      }
 
       // ProjectService 인스턴스 (결과 저장용)
       const projectService = projectId ? new ProjectService() : null;
@@ -559,6 +580,18 @@ ${scriptModeGuide}
    - 한 자막당 반드시 20~50자 사이로 작성 (너무 짧으면 안됨!)
    - Scene당 ${subtitlesPerScene}개 자막
    - 자연스러운 문장 단위로 끊기 (조사, 어미 포함)
+
+   ⚠️ 균등 분배 필수 규칙 (위반 시 실패):
+   - 모든 Scene에 비슷한 개수의 자막을 배분하세요
+   - 특정 Scene(특히 마지막)에 자막이 몰리면 안 됩니다
+   - 각 Scene의 자막 개수 편차는 ±50% 이내로 유지하세요
+   - 마지막 Scene에 자막이 집중되면 실패로 간주합니다
+
+   ✅ 좋은 예시 (10개 씬, 총 50개 자막):
+   각 씬에 4-6개 자막 균등 배분
+
+   ❌ 나쁜 예시 (절대 금지):
+   씬 1-9: 각 2개 자막, 씬 10: 32개 자막 (마지막 집중 = 실패!)
 
    ✅ 좋은 예시:
    texts: [
@@ -738,6 +771,56 @@ ${scriptModeGuide}
         return { success: false, error: '대본 분석 실패: 씬이 생성되지 않았습니다.' };
       }
 
+      // ★ 초과 자막 씬 자동 분할 (2026-01-15)
+      // subtitlesPerScene 범위에서 max 값 추출 (예: "3-20" → 20)
+      const subtitleRange = subtitlesPerScene.split('-').map(s => parseInt(s.trim(), 10));
+      const minSubtitles = subtitleRange[0] || 3;
+      const maxSubtitles = subtitleRange[1] || subtitleRange[0] || 20;
+
+      // 초과 자막 씬 분할 처리
+      const splitScenes: typeof result.scenes = [];
+      for (const scene of result.scenes) {
+        const texts = scene.texts || [];
+
+        if (texts.length <= maxSubtitles) {
+          // 자막 수가 적정하면 그대로 추가
+          splitScenes.push(scene);
+        } else {
+          // 자막이 초과하면 씬 분할
+          const targetPerScene = Math.ceil(texts.length / Math.ceil(texts.length / maxSubtitles));
+          let startIdx = 0;
+          let splitIdx = 1;
+
+          while (startIdx < texts.length) {
+            const endIdx = Math.min(startIdx + targetPerScene, texts.length);
+            const splitTexts = texts.slice(startIdx, endIdx);
+
+            // 새 씬 생성 (visualPrompt 복사, motionType/transitionType 유지)
+            splitScenes.push({
+              ...scene,
+              texts: splitTexts,
+              visualPrompt: scene.visualPrompt + (splitIdx > 1 ? ` (${splitIdx}/${Math.ceil(texts.length / targetPerScene)})` : '')
+            });
+
+            startIdx = endIdx;
+            splitIdx++;
+          }
+
+          logInfo('API', 'Scene split due to excess subtitles', {
+            originalTexts: texts.length,
+            splitCount: splitIdx - 1,
+            maxSubtitles
+          });
+        }
+      }
+
+      // 분할된 씬으로 교체
+      result.scenes = splitScenes;
+      logInfo('API', 'Scene split completed', {
+        originalCount: result.scenes.length,
+        finalCount: splitScenes.length
+      });
+
       // 출력 검증: 분량 계산
       const outputLength = result.scenes.reduce((sum: number, scene: GeminiSceneResponse) => {
         if (scene.texts && Array.isArray(scene.texts)) {
@@ -842,12 +925,9 @@ ${scriptModeGuide}
       let lastError: Error | null = null;
 
       // 프롬프트 구성
-      let fullPrompt = prompt;
-
-      // 스타일 적용
-      if (options.style) {
-        fullPrompt = `[Style: ${options.style}] ${fullPrompt}`;
-      }
+      // NOTE: 스타일은 이미 buildImagePromptWithSettings()에서 프롬프트에 포함됨
+      // options.style은 로깅/디버깅 목적으로만 전달받음 (중복 적용 방지)
+      const fullPrompt = prompt;
 
       // 참조 이미지 처리 (다중 이미지 지원)
       const characterInfo = options.characterDescription ? ` (Character: ${options.characterDescription})` : '';
@@ -873,6 +953,7 @@ ${scriptModeGuide}
       }
 
       // 새로운 다중 참조 이미지 시스템 (referenceImages 배열)
+      const imageWarnings: string[] = [];  // 참조 이미지 처리 중 발생한 경고 수집
       if (options.referenceImages && options.referenceImages.length > 0) {
         const imageContents: GeminiInlineData[] = [];
 
@@ -885,6 +966,7 @@ ${scriptModeGuide}
             // SVG는 Gemini API에서 지원하지 않음 - 스킵
             if (mimeType === 'image/svg+xml') {
               logWarn('API', 'SVG image skipped (not supported by Gemini)', { mimeType });
+              imageWarnings.push('SVG 이미지는 지원되지 않아 건너뛰었습니다.');
               continue;
             }
 
@@ -945,9 +1027,11 @@ ${scriptModeGuide}
                   triedPaths: pathCandidates,
                   suggestion: '설정 > 참조 이미지에서 해당 캐릭터를 삭제하고 다시 추가해주세요.'
                 });
+                imageWarnings.push(`참조 이미지를 찾을 수 없습니다: ${imgData}. 설정에서 다시 추가해주세요.`);
               }
             } catch (err) {
               logError('API', 'File read failed', { path: imgData, error: String(err) });
+              imageWarnings.push(`파일 읽기 실패: ${imgData}`);
             }
             continue;
           }
@@ -970,6 +1054,7 @@ ${scriptModeGuide}
             providedCount,
             message: '참조 이미지 로드 실패. 참조 없이 이미지를 생성합니다.'
           });
+          imageWarnings.push(`${providedCount}개의 참조 이미지가 모두 로드 실패했습니다. 참조 없이 이미지를 생성합니다.`);
           // 참조 이미지 없이 텍스트 프롬프트만으로 진행
           contents = fullPrompt;
         }
@@ -986,21 +1071,53 @@ ${scriptModeGuide}
         contents = fullPrompt;
       }
 
-      // aspectRatio 결정 (기본값: 16:9 YouTube 가로)
-      // 지원 비율: 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9
-      const aspectRatio = options.aspectRatio || '16:9';
-      logDebug('API', 'Image generation config', { aspectRatio, hasReferenceImages: !!options.referenceImages?.length });
+      const seed = options.seed;  // 배치 일관성을 위한 시드값
+
+      // 모델 필수 검증 (폴백 없음)
+      const modelId = options.model;
+      if (!modelId) {
+        logError('API', 'Image model not specified');
+        return { success: false, error: '이미지 생성 모델이 지정되지 않았습니다. 설정에서 모델을 선택해주세요.' };
+      }
+
+      // 새로운 이미지 생성 모델 (gemini-2.5-flash-image, gemini-3-pro-image-preview)은
+      // aspectRatio와 imageSize를 지원함
+      // Reference: https://ai.google.dev/gemini-api/docs/image-generation
+      const MODELS_WITH_IMAGE_CONFIG = ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview'];
+      const supportsImageConfig = MODELS_WITH_IMAGE_CONFIG.includes(modelId);
+
+      // imageConfig 구성 (지원 모델에만 적용)
+      // aspectRatio: "1:1|2:3|3:2|3:4|4:3|4:5|5:4|9:16|16:9|21:9"
+      // imageSize: "1K|2K|4K" (gemini-3-pro-image-preview 전용)
+      const imageConfig: Record<string, string> = {};
+      if (supportsImageConfig) {
+        // 기본 aspectRatio 설정 (16:9 - 영상용)
+        imageConfig.aspectRatio = options.aspectRatio || '16:9';
+
+        // imageSize는 gemini-3-pro-image-preview 전용
+        if (modelId === 'gemini-3-pro-image-preview' && options.imageSize) {
+          imageConfig.imageSize = options.imageSize;
+        }
+      }
+
+      logDebug('API', 'Image generation config', {
+        model: modelId,
+        seed,
+        supportsImageConfig,
+        imageConfig: supportsImageConfig ? imageConfig : 'not supported',
+        hasReferenceImages: !!options.referenceImages?.length
+      });
 
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           const response = await client.models.generateContent({
-            model: 'gemini-2.5-flash-image',
+            model: modelId,
             contents,
             config: {
               responseModalities: [Modality.TEXT, Modality.IMAGE],
-              imageConfig: {
-                aspectRatio: aspectRatio,
-              }
+              ...(seed !== undefined && { seed }),
+              // 새 모델(gemini-2.5-flash-image, gemini-3-pro-image-preview)에만 imageConfig 적용
+              ...(supportsImageConfig && Object.keys(imageConfig).length > 0 && { imageConfig })
             }
           });
 
@@ -1033,7 +1150,8 @@ ${scriptModeGuide}
             const mimeType = imagePart.inlineData.mimeType || 'image/png';
             return {
               success: true,
-              imageData: `data:${mimeType};base64,${imagePart.inlineData.data}`
+              imageData: `data:${mimeType};base64,${imagePart.inlineData.data}`,
+              ...(imageWarnings.length > 0 && { warnings: imageWarnings })
             };
           }
 
@@ -1163,13 +1281,32 @@ ${scriptModeGuide}
 
       const audioBuffer = await response.arrayBuffer();
 
-      // 오디오 길이 추정 (MP3 기준, 대략적인 값)
-      const estimatedDuration = audioBuffer.byteLength / (128 * 1000 / 8);
+      // 오디오 길이 측정 (FFprobe 사용, 실패 시 추정값 폴백)
+      const actualDuration = getAudioDuration(audioBuffer);
+      const estimatedDuration = estimateDurationFromSize(audioBuffer.byteLength);
+
+      // 측정값과 추정값 비교 로깅 (디버그용)
+      const diff = Math.abs(actualDuration - estimatedDuration);
+      if (diff > 0.3) {
+        logDebug('TTS', 'Duration difference detected', {
+          textLength: processedText.length,
+          fileSize: audioBuffer.byteLength,
+          measured: actualDuration,
+          estimated: estimatedDuration,
+          diff: diff.toFixed(2)
+        });
+      }
+
+      logDebug('TTS', 'Audio generated', {
+        textLength: processedText.length,
+        duration: actualDuration,
+        fileSize: audioBuffer.byteLength
+      });
 
       return {
         success: true,
         audioData: audioBuffer,
-        duration: estimatedDuration
+        duration: actualDuration  // FFprobe 측정값 사용
       };
 
     } catch (error: unknown) {
@@ -1426,6 +1563,317 @@ ${scriptModeGuide}
       return { success: false, error: errorMsg || 'Unknown error' };
     }
   });
+
+  /**
+   * visualPrompt 재생성 (자막 기반)
+   * 자막이 수정되었을 때 해당 내용을 반영하여 새로운 visualPrompt 생성
+   */
+  ipcMain.handle('regenerate-visual-prompt', async (
+    _,
+    request: {
+      subtitles: string[];  // 자막 텍스트 배열
+      currentPrompt?: string;  // 현재 visualPrompt (참고용)
+      globalContext?: string;  // 전역 컨텍스트 (스토리 배경)
+      sceneIndex?: number;  // 씬 번호 (순서 참고)
+    }
+  ): Promise<{ success: boolean; visualPrompt?: string; error?: string }> => {
+    try {
+      const apiKey = store.get('geminiApiKey') as string;
+      if (!apiKey) {
+        return { success: false, error: 'Gemini API key not configured' };
+      }
+
+      if (!request.subtitles || request.subtitles.length === 0) {
+        return { success: false, error: '자막이 없습니다.' };
+      }
+
+      const client = getGeminiClient(apiKey);
+      logInfo('API', 'Regenerating visualPrompt from subtitles', {
+        subtitleCount: request.subtitles.length,
+        hasCurrentPrompt: !!request.currentPrompt,
+        hasGlobalContext: !!request.globalContext
+      });
+
+      const subtitleText = request.subtitles.join('\n');
+      const contextInfo = request.globalContext
+        ? `\n\n전체 스토리 컨텍스트: ${request.globalContext}`
+        : '';
+      const currentPromptInfo = request.currentPrompt
+        ? `\n\n현재 visualPrompt (참고용): ${request.currentPrompt}`
+        : '';
+
+      const prompt = `당신은 영상 제작을 위한 시각 프롬프트 생성 전문가입니다.
+
+다음 자막 내용을 기반으로 이 씬의 시각적 묘사(visualPrompt)를 생성해주세요.
+${contextInfo}
+${currentPromptInfo}
+
+## 자막 내용
+${subtitleText}
+
+## 규칙
+1. 영어로 작성
+2. "full 16:9 edge-to-edge background" 형식 사용
+3. 자막 내용을 시각적으로 표현할 수 있는 장면 묘사
+4. 구체적인 배경, 인물 배치, 조명, 분위기 포함
+5. 100-200 단어 이내로 간결하게
+6. 텍스트나 자막 자체를 이미지에 포함하지 않음
+
+## 출력
+visualPrompt만 출력하세요. 다른 설명이나 마크다운 없이 순수 프롬프트 텍스트만.`;
+
+      const response = await client.models.generateContent({
+        model: 'gemini-2.0-flash',
+        contents: prompt
+      });
+
+      const candidates = response.candidates;
+      if (!candidates || candidates.length === 0) {
+        return { success: false, error: 'API 응답이 없습니다.' };
+      }
+
+      const textPart = candidates[0]?.content?.parts?.find(p => p.text);
+      if (!textPart?.text) {
+        return { success: false, error: 'visualPrompt 생성 실패' };
+      }
+
+      const visualPrompt = textPart.text.trim();
+      logInfo('API', 'visualPrompt regenerated successfully', {
+        length: visualPrompt.length,
+        preview: visualPrompt.substring(0, 100)
+      });
+
+      return { success: true, visualPrompt };
+
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('API', 'visualPrompt regeneration failed', { error: errorMsg });
+      return { success: false, error: errorMsg || 'Unknown error' };
+    }
+  });
+
+  // ==================== 음성 인식 (STT) ====================
+
+  /**
+   * 오디오 파일 음성 인식 (ElevenLabs Scribe v2)
+   *
+   * 오디오 파일을 업로드하여 텍스트와 단어별 타임스탬프를 추출
+   */
+  ipcMain.handle('transcribe-audio', async (
+    _,
+    audioPath: string,
+    options?: {
+      languageCode?: string;
+      timestampGranularity?: 'word' | 'character';
+      numSpeakers?: number;
+      tagAudioEvents?: boolean;
+    }
+  ): Promise<{
+    success: boolean;
+    text?: string;
+    words?: Array<{
+      text: string;
+      start: number;
+      end: number;
+      type: 'word' | 'punctuation' | 'spacing';
+      speakerId?: string;
+      confidence?: number;
+    }>;
+    languageCode?: string;
+    totalDuration?: number;
+    error?: string;
+  }> => {
+    try {
+      const apiKey = store.get('elevenLabsApiKey') as string;
+      if (!apiKey) {
+        return { success: false, error: 'ElevenLabs API key not configured' };
+      }
+
+      // 파일 존재 확인
+      if (!fs.existsSync(audioPath)) {
+        return { success: false, error: `파일을 찾을 수 없습니다: ${audioPath}` };
+      }
+
+      // 파일 크기 확인 (500MB 제한)
+      const fileSize = getFileSize(audioPath);
+      const MAX_FILE_SIZE = 500 * 1024 * 1024;
+      if (fileSize > MAX_FILE_SIZE) {
+        return {
+          success: false,
+          error: `파일 크기가 너무 큽니다: ${formatFileSize(fileSize)} (최대 500MB)`
+        };
+      }
+
+      logInfo('STT', 'Starting transcription', {
+        file: path.basename(audioPath),
+        size: formatFileSize(fileSize),
+        languageCode: options?.languageCode || 'auto'
+      });
+
+      // multipart/form-data 구성
+      const boundary = generateBoundary();
+      const fields: Record<string, string> = {
+        model_id: 'scribe_v1',
+        timestamps_granularity: options?.timestampGranularity || 'word'
+      };
+
+      // 선택적 필드 추가
+      if (options?.languageCode && options.languageCode !== 'auto') {
+        fields.language_code = options.languageCode;
+      }
+      if (options?.numSpeakers && options.numSpeakers > 0) {
+        fields.num_speakers = String(options.numSpeakers);
+      }
+      if (options?.tagAudioEvents) {
+        fields.tag_audio_events = 'true';
+      }
+
+      const body = createMultipartBody(audioPath, 'file', boundary, fields);
+
+      logDebug('STT', 'Sending request', {
+        bodySize: formatFileSize(body.length),
+        fields: Object.keys(fields)
+      });
+
+      // ElevenLabs Scribe API 호출
+      const response = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
+        method: 'POST',
+        headers: {
+          'xi-api-key': apiKey,
+          'Content-Type': `multipart/form-data; boundary=${boundary}`
+        },
+        body
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        const detail = (errorData as { detail?: { message?: string } }).detail?.message
+          || (errorData as { detail?: string }).detail
+          || response.statusText;
+        logError('STT', 'API error', { status: response.status, detail });
+        return { success: false, error: `음성 인식 실패: ${detail}` };
+      }
+
+      const data = await response.json() as {
+        text?: string;
+        words?: Array<{
+          text: string;
+          start: number;
+          end: number;
+          type: 'word' | 'punctuation' | 'spacing';
+          speaker_id?: string;
+          confidence?: number;
+        }>;
+        language_code?: string;
+      };
+
+      // 단어 타임스탬프 정리
+      const words = data.words?.map(w => ({
+        text: w.text,
+        start: w.start,
+        end: w.end,
+        type: w.type,
+        speakerId: w.speaker_id,
+        confidence: w.confidence
+      })) || [];
+
+      // 총 길이 계산 (마지막 단어의 end 시간)
+      const totalDuration = words.length > 0
+        ? words[words.length - 1].end
+        : 0;
+
+      logInfo('STT', 'Transcription complete', {
+        wordCount: words.length,
+        duration: totalDuration.toFixed(2),
+        language: data.language_code
+      });
+
+      return {
+        success: true,
+        text: data.text,
+        words,
+        languageCode: data.language_code,
+        totalDuration
+      };
+
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('STT', 'Transcription failed', { error: errorMsg });
+      return { success: false, error: errorMsg || 'Unknown error' };
+    }
+  });
+
+  /**
+   * 업로드된 오디오 파일 저장
+   *
+   * 사용자가 선택한 오디오 파일을 프로젝트 폴더에 저장
+   * - 버퍼 데이터를 받아서 저장 (renderer에서 File 객체 처리)
+   */
+  ipcMain.handle('save-uploaded-audio', async (
+    _,
+    bufferData: number[],
+    fileName: string,
+    projectId?: string
+  ): Promise<{ success: boolean; savedPath?: string; duration?: number; error?: string }> => {
+    try {
+      // 버퍼 데이터 검증
+      if (!bufferData || bufferData.length === 0) {
+        return { success: false, error: '파일 데이터가 없습니다' };
+      }
+
+      // 저장 경로 결정
+      let destDir: string;
+      if (projectId && projectId !== 'temp') {
+        const projectService = new ProjectService();
+        const projectPath = projectService.getProjectPath(projectId);
+        destDir = path.join(projectPath, 'audio');
+      } else {
+        // 프로젝트 ID가 없으면 임시 폴더 사용
+        destDir = path.join(app.getPath('temp'), 'ganasu-studio', 'audio');
+      }
+
+      // 디렉토리 생성
+      if (!fs.existsSync(destDir)) {
+        fs.mkdirSync(destDir, { recursive: true });
+      }
+
+      // 파일명: uploaded_audio_timestamp.확장자
+      const ext = path.extname(fileName) || '.mp3';
+      const destFilename = `uploaded_audio_${Date.now()}${ext}`;
+      const destPath = path.join(destDir, destFilename);
+
+      // 버퍼 데이터를 파일로 저장
+      const buffer = Buffer.from(bufferData);
+      fs.writeFileSync(destPath, buffer);
+
+      // 오디오 길이 추출 시도
+      let duration: number | undefined;
+      try {
+        duration = getAudioDurationFromFile(destPath);
+        if (!duration || duration <= 0) {
+          duration = estimateDurationFromSize(buffer.length);
+        }
+      } catch {
+        // 길이 추출 실패 시 크기 기반 추정
+        duration = estimateDurationFromSize(buffer.length);
+      }
+
+      logInfo('STT', 'Audio file saved', {
+        originalName: fileName,
+        dest: destPath,
+        size: formatFileSize(buffer.length),
+        duration: duration?.toFixed(2),
+        projectId: projectId || 'temp'
+      });
+
+      return { success: true, savedPath: destPath, duration };
+
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logError('STT', 'Failed to save audio file', { error: errorMsg });
+      return { success: false, error: errorMsg || 'Unknown error' };
+    }
+  });
 }
 
 // ==================== 스타일 파싱 헬퍼 함수 ====================
@@ -1544,6 +1992,279 @@ function buildVisionParserPrompt(description: string): string {
 \`\`\`
 
 JSON만 출력하세요.`;
+}
+
+// ==================== 고정 모드 분석 ====================
+
+/**
+ * 고정 모드 분석 처리 (1문장 = 1씬 = 1이미지)
+ */
+async function handleFixedModeAnalysis(
+  script: string,
+  options: ScriptAnalysisOptions,
+  store: Store,
+  projectId?: string
+): Promise<ScriptAnalysisResult> {
+  const apiKey = store.get('geminiApiKey') as string;
+  if (!apiKey) {
+    return { success: false, error: 'Gemini API key not configured' };
+  }
+
+  const client = getGeminiClient(apiKey);
+  const { stylePrompt = '' } = options;
+
+  // 1. 문장 분할
+  const sentences = splitScriptToSentences(script);
+  if (sentences.length === 0) {
+    return { success: false, error: '분할할 문장이 없습니다.' };
+  }
+
+  logInfo('API', 'Fixed mode: sentences split', { count: sentences.length });
+
+  // 2. 배치로 visualPrompt 생성 (Gemini 호출 최적화)
+  const BATCH_SIZE = 10;  // 한 번에 처리할 문장 수
+  const allScenes: Array<{
+    texts: string[];
+    visualPrompt: string;
+    motionType: string;
+    transitionType: string;
+  }> = [];
+
+  // 모션/트랜지션 풀
+  const motionPool = ['zoomIn', 'zoomOut', 'panLeft', 'panRight', 'zoomInSlow', 'zoomOutSlow', 'kenBurnsLeftUp', 'kenBurnsRightDown'];
+  const transitionPool = ['cut', 'fade', 'crossfade'];
+
+  for (let i = 0; i < sentences.length; i += BATCH_SIZE) {
+    const batch = sentences.slice(i, i + BATCH_SIZE);
+    const batchPrompts = await generateVisualPromptsForBatch(client, batch, stylePrompt, i);
+
+    batch.forEach((sentence, idx) => {
+      const globalIdx = i + idx;
+      const isFirst = globalIdx === 0;
+      const isLast = globalIdx === sentences.length - 1;
+
+      allScenes.push({
+        texts: [sentence],  // 고정 모드: 항상 1개 자막
+        visualPrompt: batchPrompts[idx] || sentence,
+        motionType: isFirst ? 'zoomInSlow' : isLast ? 'zoomOutSlow' : motionPool[globalIdx % motionPool.length],
+        transitionType: transitionPool[globalIdx % transitionPool.length]
+      });
+    });
+
+    // Rate limit 방지
+    if (i + BATCH_SIZE < sentences.length) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+
+  // 전체 컨텍스트 생성
+  const globalContext = await generateGlobalContext(client, script.substring(0, 2000), stylePrompt);
+
+  const result: ScriptAnalysisResult = {
+    success: true,
+    scenes: allScenes,
+    globalContext: globalContext || '',
+    mainCharacters: [],
+    totalTextLength: sentences.join('').length
+  };
+
+  // 프로젝트에 저장
+  if (projectId) {
+    const projectService = new ProjectService();
+    const analysisResult: ProjectScriptAnalysisResult = {
+      timestamp: new Date().toISOString(),
+      input: {
+        script,
+        scriptMode: options.scriptMode || 'preserve',
+        targetSceneCount: options.targetSceneCount || 0,
+        targetDuration: options.targetDuration || 0,
+        subtitlesPerScene: '1'  // 고정 모드
+      },
+      output: {
+        sceneCount: allScenes.length,
+        totalChars: sentences.join('').length,
+        globalContext: globalContext || '',
+        mainCharacters: []
+      },
+      scenes: allScenes.map((scene, idx) => ({
+        index: idx + 1,
+        textCount: 1,
+        totalChars: scene.texts[0].length,
+        avgCharsPerText: scene.texts[0].length,
+        texts: [{ index: 1, chars: scene.texts[0].length, text: scene.texts[0] }],
+        visualPrompt: scene.visualPrompt,
+        motionType: scene.motionType,
+        transitionType: scene.transitionType
+      })),
+      rawResponse: JSON.stringify(result)
+    };
+    projectService.saveScriptAnalysis(projectId, analysisResult);
+  }
+
+  logInfo('API', 'Fixed mode analysis completed', { sceneCount: allScenes.length });
+
+  return result;
+}
+
+/**
+ * 대본을 문장 단위로 분할 (한국어/영어 지원)
+ */
+function splitScriptToSentences(script: string): string[] {
+  if (!script || !script.trim()) return [];
+
+  // 줄바꿈 정규화
+  let normalized = script
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  // 문장 종결 패턴 (한국어/영어/중국어/일본어)
+  const sentenceEndPattern = /([.!?。！？]+)\s+|(\n\s*\n)/g;
+
+  const rawSentences: string[] = [];
+  let lastIndex = 0;
+
+  normalized.replace(sentenceEndPattern, (match, punct, _newlines, offset) => {
+    const sentence = normalized.slice(lastIndex, offset + (punct ? punct.length : 0)).trim();
+    if (sentence) rawSentences.push(sentence);
+    lastIndex = offset + match.length;
+    return match;
+  });
+
+  // 마지막 문장
+  const remaining = normalized.slice(lastIndex).trim();
+  if (remaining) rawSentences.push(remaining);
+
+  // 짧은 문장 병합 (15자 미만)
+  const MIN_LENGTH = 15;
+  const merged: string[] = [];
+  let buffer = '';
+
+  for (let i = 0; i < rawSentences.length; i++) {
+    const s = rawSentences[i];
+    if (buffer) {
+      buffer = buffer + ' ' + s;
+      if (buffer.length >= MIN_LENGTH) {
+        merged.push(buffer);
+        buffer = '';
+      }
+    } else if (s.length < MIN_LENGTH && i < rawSentences.length - 1) {
+      buffer = s;
+    } else {
+      merged.push(s);
+    }
+  }
+  if (buffer) {
+    if (merged.length > 0) {
+      merged[merged.length - 1] += ' ' + buffer;
+    } else {
+      merged.push(buffer);
+    }
+  }
+
+  // 긴 문장 분할 (80자 초과)
+  const MAX_LENGTH = 80;
+  const result: string[] = [];
+
+  for (const sentence of merged) {
+    if (sentence.length <= MAX_LENGTH) {
+      result.push(sentence);
+    } else {
+      // 쉼표나 접속사에서 분할
+      const parts = sentence.split(/[,，、]\s*|(?:\s+(?:그리고|그러나|하지만|또한|그래서|and|but|or|so)\s+)/gi);
+      for (const part of parts) {
+        const trimmed = part.trim();
+        if (trimmed) result.push(trimmed);
+      }
+    }
+  }
+
+  return result.filter(s => s.length > 0);
+}
+
+/**
+ * 배치 문장에 대한 visualPrompt 생성
+ */
+async function generateVisualPromptsForBatch(
+  client: GoogleGenAI,
+  sentences: string[],
+  stylePrompt: string,
+  startIndex: number
+): Promise<string[]> {
+  try {
+    const sentenceList = sentences.map((s, i) => `${startIndex + i + 1}. "${s}"`).join('\n');
+
+    const prompt = `당신은 영상 제작 감독입니다. 각 문장에 대해 시각적 장면 묘사(visualPrompt)를 생성하세요.
+
+[스타일]
+${stylePrompt || '일반적인 애니메이션 스타일'}
+
+[문장 목록]
+${sentenceList}
+
+[규칙]
+1. 각 문장에 대해 영어로 visualPrompt 작성
+2. "full 16:9 edge-to-edge background" 형식 사용
+3. 문장 내용을 시각적으로 표현
+4. 50-100 단어로 간결하게
+
+[출력 형식]
+JSON 배열로만 응답:
+["prompt1", "prompt2", ...]`;
+
+    const response = await client.models.generateContent({
+      model: 'gemini-2.0-flash',
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING }
+        }
+      }
+    });
+
+    const text = response.text?.trim() || '[]';
+    const prompts = JSON.parse(text.replace(/```json\n?|\n?```/g, ''));
+
+    // 길이 맞추기
+    while (prompts.length < sentences.length) {
+      prompts.push(sentences[prompts.length] || 'Scene illustration');
+    }
+
+    return prompts;
+  } catch (error) {
+    logError('API', 'Batch visualPrompt generation failed', { error: String(error) });
+    // 폴백: 문장 자체를 프롬프트로 사용
+    return sentences.map(s => `Illustration depicting: ${s}`);
+  }
+}
+
+/**
+ * 전체 컨텍스트 생성
+ */
+async function generateGlobalContext(
+  client: GoogleGenAI,
+  scriptPreview: string,
+  stylePrompt: string
+): Promise<string> {
+  try {
+    const response = await client.models.generateContent({
+      model: 'gemini-2.0-flash',
+      contents: `Summarize this script's theme, setting, and mood in 2-3 English sentences for consistent image generation:
+
+Style: ${stylePrompt || 'general animation'}
+
+Script preview:
+${scriptPreview}
+
+Output only the summary, no other text.`
+    });
+
+    return response.text?.trim() || '';
+  } catch {
+    return '';
+  }
 }
 
 /**

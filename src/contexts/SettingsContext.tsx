@@ -39,7 +39,10 @@ import {
   CustomCharacter,
   DEFAULT_STYLE_SETTINGS,
   DEFAULT_PRODUCTION,
-  DEFAULT_API_SETTINGS
+  DEFAULT_API_SETTINGS,
+  // v3.2: 주제 키워드
+  TopicSettings,
+  DEFAULT_TOPIC_SETTINGS
 } from '../types/settings';
 
 // ============================================================
@@ -499,11 +502,18 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         if (savedSettings) {
           // 버전 확인 및 마이그레이션
           const version = savedSettings.version || '1.0.0';
+          let migratedSettings: UnifiedSettings;
           if (version !== DEFAULT_UNIFIED_SETTINGS.version) {
-            globalSettings = migrateSettings(savedSettings, version);
+            migratedSettings = migrateSettings(savedSettings, version);
           } else {
-            globalSettings = savedSettings;
+            migratedSettings = savedSettings;
           }
+          // 기본값과 깊은 병합하여 누락된 필드 보완 (예: api.imageModel)
+          globalSettings = deepMerge(DEFAULT_UNIFIED_SETTINGS, migratedSettings);
+          console.log('[Settings] Loaded and merged with defaults:', {
+            savedApiImageModel: migratedSettings.api?.imageModel,
+            mergedApiImageModel: globalSettings.api?.imageModel
+          });
         } else {
           // 기존 설정에서 마이그레이션 시도
           const legacySettings = await loadLegacySettings();
@@ -982,6 +992,10 @@ export function useProductionSettings() {
     }, [updateProduction]),
     setEnableSubtitle: useCallback((value: boolean) => {
       updateProduction({ enableSubtitle: value });
+    }, [updateProduction]),
+    // 씬 생성 모드 설정 (auto | fixed)
+    setSceneMode: useCallback((value: 'auto' | 'fixed') => {
+      updateProduction({ sceneMode: value });
     }, [updateProduction])
   };
 }
@@ -991,7 +1005,11 @@ export function useProductionSettings() {
  */
 export function useApiSettings() {
   const { settings, updateApi } = useSettings();
-  const api = settings.api || DEFAULT_API_SETTINGS;
+  // 기본값과 병합하여 누락된 필드 보완 (imageModel 등)
+  const api = useMemo(() => ({
+    ...DEFAULT_API_SETTINGS,
+    ...settings.api
+  }), [settings.api]);
   return {
     api,
     updateApi,
@@ -1001,6 +1019,9 @@ export function useApiSettings() {
     }, [updateApi]),
     setElevenLabsApiKey: useCallback((value: string) => {
       updateApi({ elevenLabsApiKey: value });
+    }, [updateApi]),
+    setImageModel: useCallback((value: string) => {
+      updateApi({ imageModel: value });
     }, [updateApi])
   };
 }
@@ -1210,6 +1231,26 @@ export function useStyleSettings() {
     });
   }, [styleSettings, updateImageGeneration]);
 
+  // v3.2: 자유형식 스타일 설정
+  const setFreeformStyle = useCallback((style: string) => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        freeformStyle: style
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
+  // v3.2: 참조 이미지 스타일 사용 여부 설정
+  const setUseReferenceImageStyle = useCallback((use: boolean) => {
+    updateImageGeneration({
+      styleSettings: {
+        ...styleSettings,
+        useReferenceImageStyle: use
+      }
+    });
+  }, [styleSettings, updateImageGeneration]);
+
   return {
     // 현재 설정
     styleSettings,
@@ -1238,7 +1279,68 @@ export function useStyleSettings() {
     constraints: styleSettings.constraints,
     updateConstraints,
     additionalPrompt: styleSettings.additionalPrompt,
-    setAdditionalPrompt
+    setAdditionalPrompt,
+
+    // v3.2: 자유형식 스타일 및 참조 이미지 옵션
+    freeformStyle: styleSettings.freeformStyle || '',
+    useReferenceImageStyle: styleSettings.useReferenceImageStyle ?? true,
+    setFreeformStyle,
+    setUseReferenceImageStyle
+  };
+}
+
+/**
+ * 주제 키워드 설정 훅 (v3.2)
+ * 콘텐츠 전체의 주제와 맥락을 설정
+ */
+export function useTopicSettings() {
+  const { settings, updateSetting } = useSettings();
+
+  // 현재 주제 설정 (없으면 기본값)
+  const topic = useMemo(() =>
+    settings.topic || DEFAULT_TOPIC_SETTINGS,
+    [settings.topic]
+  );
+
+  // 주제 키워드 설정
+  const setTopicKeyword = useCallback((keyword: string) => {
+    updateSetting('topic.keyword', keyword, 'global');
+  }, [updateSetting]);
+
+  // 주제 설명 설정
+  const setTopicDescription = useCallback((description: string) => {
+    updateSetting('topic.description', description, 'global');
+  }, [updateSetting]);
+
+  // 콘텐츠 톤 설정
+  const setTopicTone = useCallback((tone: TopicSettings['tone']) => {
+    updateSetting('topic.tone', tone, 'global');
+  }, [updateSetting]);
+
+  // 타겟 청중 설정
+  const setTargetAudience = useCallback((audience: string) => {
+    updateSetting('topic.targetAudience', audience, 'global');
+  }, [updateSetting]);
+
+  // 전체 주제 업데이트
+  const updateTopic = useCallback((updates: Partial<TopicSettings>) => {
+    if (updates.keyword !== undefined) setTopicKeyword(updates.keyword);
+    if (updates.description !== undefined) setTopicDescription(updates.description);
+    if (updates.tone !== undefined) setTopicTone(updates.tone);
+    if (updates.targetAudience !== undefined) setTargetAudience(updates.targetAudience);
+  }, [setTopicKeyword, setTopicDescription, setTopicTone, setTargetAudience]);
+
+  return {
+    topic,
+    topicKeyword: topic.keyword,
+    topicDescription: topic.description,
+    topicTone: topic.tone,
+    targetAudience: topic.targetAudience,
+    setTopicKeyword,
+    setTopicDescription,
+    setTopicTone,
+    setTargetAudience,
+    updateTopic
   };
 }
 
